@@ -44,12 +44,14 @@ jobs:
           mkdir -p dist-firmware
           pio run -d TinytoshESP32 -e esp32-c3-supermini
           cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.factory.bin dist-firmware/Tinytosh.bin
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.bin dist-firmware/app-en.bin
 
       - name: Build RU firmware (default)
         run: |
           set -euo pipefail
           pio run -d TinytoshESP32 -e esp32-c3-supermini-ru
           cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.factory.bin dist-firmware/Tinytosh-ru.bin
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.bin dist-firmware/app-ru.bin
           ls -lh dist-firmware/
 
       - name: Run C++ host tests

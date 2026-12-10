@@ -7,6 +7,10 @@
 #define TINYTOSH_DEFAULT_LANG "en"
 #endif
 
+#ifndef TINYTOSH_FW_VERSION
+#define TINYTOSH_FW_VERSION "1.2.0"
+#endif
+
 const int MAX_MULTI_ENTRIES = 5;
 const int MAX_RADAR_AIRCRAFT = 6;
 

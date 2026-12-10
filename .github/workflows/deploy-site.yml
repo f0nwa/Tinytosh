@@ -41,14 +41,19 @@ jobs:
       - name: Install PlatformIO
         run: pip install --upgrade platformio
 
-      - name: Build EN and RU factory firmware
+      - name: Build EN and RU factory + OTA firmware
         run: |
           set -euo pipefail
           pio run -d TinytoshESP32 -e esp32-c3-supermini
           cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.factory.bin Tinytosh.bin
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.bin app-en.bin
           pio run -d TinytoshESP32 -e esp32-c3-supermini-ru
           cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.factory.bin Tinytosh-ru.bin
-          ls -lh Tinytosh.bin Tinytosh-ru.bin
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.bin app-ru.bin
+          FW_VER="$(grep -oE 'TINYTOSH_FW_VERSION "[^"]+"' TinytoshESP32/structs.h | head -n 1 | cut -d'"' -f2)"
+          printf '{\n  "version": "%s",\n  "en_url": "https://f0nwa.github.io/Tinytosh/app-en.bin",\n  "ru_url": "https://f0nwa.github.io/Tinytosh/app-ru.bin"\n}\n' "${FW_VER}" > version.json
+          cat version.json
+          ls -lh Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin
 
       - name: Setup Pages
         uses: actions/configure-pages@v4

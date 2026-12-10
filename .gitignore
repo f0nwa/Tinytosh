@@ -23,6 +23,7 @@
 !/TinytoshESP32/.gitignore
 !/TinytoshESP32/.vscode/extensions.json
 !/TinytoshESP32/platformio.ini
+!/TinytoshESP32/partitions_ota.csv
 !/TinytoshESP32/*.cpp
 !/TinytoshESP32/*.h
 !/TinytoshESP32/*.ino

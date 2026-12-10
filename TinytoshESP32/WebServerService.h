@@ -17,6 +17,10 @@ public:
     void handleRoot();
     void handleI18nScript();
     void handleLang();
+    void handleOtaCheck();
+    void handleOtaGithub();
+    void handleOtaUploadChunk();
+    void handleOtaUploadDone();
     void handleSave();
     void handleUpdate();
     void handlePcStats();
