@@ -175,39 +175,41 @@ async function fetchLatestRelease() {
         const macAsset = data.assets.find(a => a.name.endsWith('.dmg'));
         const linAsset = data.assets.find(a => a.name.endsWith('.deb') || a.name.endsWith('.AppImage'));
 
+        const isRu = document.documentElement.lang === 'ru';
         if (winAsset) {
             const btn = document.getElementById('btn-win');
             btn.href = winAsset.browser_download_url;
-            btn.title = `Download ${winAsset.name}`;
+            btn.title = (isRu ? 'Скачать ' : 'Download ') + winAsset.name;
         } else {
             document.getElementById('btn-win').classList.add('btn-disabled');
-            document.getElementById('btn-win').innerText = "Win (Not Found)";
+            document.getElementById('btn-win').innerText = isRu ? "Win (не найдено)" : "Win (Not Found)";
         }
 
         if (macAsset) {
             const btn = document.getElementById('btn-mac');
             btn.href = macAsset.browser_download_url;
-            btn.title = `Download ${macAsset.name}`;
+            btn.title = (isRu ? 'Скачать ' : 'Download ') + macAsset.name;
         } else {
             document.getElementById('btn-mac').classList.add('btn-disabled');
-            document.getElementById('btn-mac').innerText = "Mac (Not Found)";
+            document.getElementById('btn-mac').innerText = isRu ? "Mac (не найдено)" : "Mac (Not Found)";
         }
 
         if (linAsset) {
             const btn = document.getElementById('btn-linux');
             btn.href = linAsset.browser_download_url;
-            btn.title = `Download ${linAsset.name}`;
+            btn.title = (isRu ? 'Скачать ' : 'Download ') + linAsset.name;
         } else {
             document.getElementById('btn-linux').classList.add('btn-disabled');
-            document.getElementById('btn-linux').innerText = "Linux (Not Found)";
+            document.getElementById('btn-linux').innerText = isRu ? "Linux (не найдено)" : "Linux (Not Found)";
         }
 
-        loading.innerHTML = `Latest Version: <strong>${data.tag_name}</strong>`;
+        loading.innerHTML = (isRu ? 'Последняя версия: ' : 'Latest Version: ') + `<strong>${data.tag_name}</strong>`;
         loading.style.color = "var(--accent)";
 
     } catch (error) {
         console.error("Failed to fetch release:", error);
-        loading.innerText = "Could not fetch direct links. Please verify on GitHub.";
+        const isRu = document.documentElement.lang === 'ru';
+        loading.innerText = isRu ? "Не удалось загрузить прямые ссылки. Проверьте релизы на GitHub." : "Could not fetch direct links. Please verify on GitHub.";
     }
 }
 

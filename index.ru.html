@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="ru">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Tinytosh | Руководство и установщик</title>
+        <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+        <link rel="stylesheet" href="style.css">
+        <script src="i18n.js"></script>
+    </head>
+    <body>
+
+        <div class="wrapper">
+            <header>
+                <div class="site-lang-switch" aria-label="Переключатель языка">
+                    <button type="button" class="site-lang-btn" data-lang="en">EN</button>
+                    <button type="button" class="site-lang-btn active" data-lang="ru">RU</button>
+                </div>
+                <h1>Tinytosh</h1>
+                <p class="intro">
+                    Встречайте <strong>Tinytosh</strong> — открытый настольный <strong>мини-дисплей</strong> в стиле ретро-Macintosh. Работает как самостоятельный умный экран или монитор ПК в реальном времени и использует <strong>бесплатные публичные API</strong> — без ключей, аккаунтов и регистрации.
+                </p>
+
+                <div class="carousel-wrapper" id="carouselWrapper">
+                    <button class="carousel-btn prev" id="prevBtn">❮</button>
+                    <div class="carousel-track" id="track"></div>
+                    <button class="carousel-btn next" id="nextBtn">❯</button>
+                </div>
+
+                <div class="info-box flex-row" style="margin-top: 25px; align-items: flex-start; flex-direction: column;">
+                    <h3 style="margin: 0 0 10px 0; color: var(--accent);">Доступные экраны и сервисы</h3>
+                    <ul class="screens-list">
+                        <li>🕒 <a href="#screen-clock"><strong>Интернет-часы:</strong></a> автоматическая синхронизация времени и даты по вашему часовому поясу.</li>
+                        <li>📅 <a href="#screen-calendar"><strong>Календарь:</strong></a> текущая дата, сетка месяца и государственные праздники.</li>
+                        <li>🌤️ <a href="#screen-weather"><strong>Погодная станция:</strong></a> температура, влажность и показатели погоды (через Open-Meteo).</li>
+                        <li>🍃 <a href="#screen-aqi"><strong>Качество воздуха:</strong></a> локальный индекс AQI (стандарты US и EU).</li>
+                        <li>☀️ <a href="#screen-daylight"><strong>Световой день:</strong></a> восход, закат, солнечный полдень и длительность дня.</li>
+                        <li>🌑 <a href="#screen-moon"><strong>Фаза Луны:</strong></a> текущая лунная фаза, освещённость, время восхода и захода Луны.</li>
+                        <li>🛰️ <a href="#screen-iss"><strong>Трекер МКС:</strong></a> положение Международной космической станции на карте мира с орбитой или в компактном текстовом режиме.</li>
+                        <li>🛩️ <a href="#screen-flight"><strong>Радар полётов:</strong></a> ближайшие самолёты по позывному, высоте, скорости и маршруту — многоцелевой радар или экран ближайшего борта.</li>
+                        <li>🌍 <a href="#screen-population"><strong>Население:</strong></a> живой посекундный счётчик населения мира и вашей страны.</li>
+                        <li>📊 <a href="#screen-stock"><strong>Акции:</strong></a> котировки до 5 мировых акций и ETF одновременно.</li>
+                        <li>📈 <a href="#screen-crypto"><strong>Криптовалюты:</strong></a> до 5 популярных монет с ценой и индикаторами тренда.</li>
+                        <li>💱 <a href="#screen-currency"><strong>Курсы валют:</strong></a> до 5 фиатных пар с настраиваемыми множителями.</li>
+                        <li>🖥️ <a href="#screen-pc"><strong>Монитор ПК:</strong></a> подключение по USB или Wi-Fi для вывода загрузки CPU, RAM, диска и скорости сети.</li>
+                        <li>🎵 <a href="#screen-media"><strong>Медиа ПК:</strong></a> текущий трек, исполнитель, альбом и статус воспроизведения с подключённого компьютера.</li>
+                        <li>🖨️ <a href="#screen-bambu"><strong>3D-принтер Bambu:</strong></a> локальная телеметрия принтера Bambu Lab (прогресс, температуры, вентиляторы и статус печати).</li>
+                    </ul>
+                </div>
+
+                <div class="info-box" style="text-align: center;">
+                    <strong>🕹️ Пока не готовы собирать устройство?</strong><br>
+                    <span class="small-desc">Попробуйте Tinytosh прямо в браузере — без пайки, печати и сборки.</span>
+                    <img src="img/simulator.png" alt="Скриншот симулятора Tinytosh" style="max-width: 100%; width: 480px; border-radius: 8px; display: block; margin: 15px auto;">
+                    <span class="small-desc" style="display: block; margin-bottom: 15px;">⚠️ <strong>Только предпросмотр:</strong> симулятор работает на тестовых данных. В нём нет Wi-Fi, геолокации, живых API, веб-панели и подключения к ПК — все значения зашиты в код. Это отдельная демо-сборка, не прошивайте её на реальную плату: для устройства используйте <strong>веб-установщик</strong> ниже.</span>
+                    <a href="https://wokwi.com/projects/452257384760576001" target="_blank" class="btn">
+                        ▶️ Открыть симулятор
+                    </a>
+                </div>
+            </header>
+
+            <section>
+                <h2>Шаг 1. Комплектующие и подключение</h2>
+                <div class="step">
+                    <h3>Необходимые детали</h3>
+                    <ul class="wiring-list" style="margin-bottom: 20px;">
+                        <li><strong>ESP32-C3 SuperMini</strong> (микроконтроллер)</li>
+                        <li><strong>OLED-дисплей 0,96"</strong> (I2C, 128×64)</li>
+                        <li><strong>Силиконовые провода</strong> (рекомендуется 30AWG) или перемычки Dupont</li>
+                        <li><strong>Сенсорная кнопка TTP223</strong> или обычная <strong>тактовая кнопка</strong> (опционально, для переключения экранов)</li>
+                    </ul>
+
+                    <div class="hardware-grid">
+                        <div class="hw-card">
+                            <img src="img/esp32c3.jpg" alt="ESP32-C3 SuperMini">
+                            <div class="hw-name">ESP32-C3 SuperMini</div>
+                            <a href="https://www.aliexpress.com/w/wholesale-esp32-c3-supermini.html" target="_blank" class="hw-link">Найти онлайн</a>
+                        </div>
+                        <div class="hw-card">
+                            <img src="img/oled.jpg" alt="0.96 OLED">
+                            <div class="hw-name">0,96" OLED I2C</div>
+                            <a href="https://www.aliexpress.com/w/wholesale-0.96-oled-i2c.html" target="_blank" class="hw-link">Найти онлайн</a>
+                        </div>
+                        <div class="hw-card">
+                            <img src="img/wires.jpg" alt="Провода">
+                            <div class="hw-name">Силиконовые провода</div>
+                            <a href="https://www.aliexpress.com/w/wholesale-30awg-silicone-wire.html" target="_blank" class="hw-link">Найти онлайн</a>
+                        </div>
+                        <div class="hw-card">
+                            <img src="img/ttp223.jpg" alt="TTP223">
+                            <div class="hw-name">TTP223 (опционально)</div>
+                            <a href="https://www.aliexpress.com/w/wholesale-ttp223-touch-sensor.html" target="_blank" class="hw-link">Найти онлайн</a>
+                        </div>
+                    </div>
+
+                    <p class="wiring-title">Заметки по подключению:</p>
+                    <ul class="wiring-list">
+                        <li>Для <strong>базовой сборки</strong> (только экран) подойдут обычные провода «мама–мама». Пайка необязательна, но делает сборку аккуратнее и надёжнее.</li>
+                        <li>Для <strong>полной сборки</strong> (экран + кнопка) потребуется пайка, чтобы развести общие линии питания и земли.</li>
+                    </ul>
+
+                    <img src="img/Tinytosh_bb.jpg" alt="Схема подключения Tinytosh" class="diagram-img">
+                    
+                    <div class="table-container">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Компонент</th>
+                                    <th>Контакт</th>
+                                    <th>Пин ESP32</th>
+                                    <th>Примечание</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><strong>OLED-дисплей</strong></td>
+                                    <td>VCC</td>
+                                    <td><span class="pin">3.3V</span> или <span class="pin">5V</span></td>
+                                    <td>Питание</td>
+                                </tr>
+                                <tr>
+                                    <td></td>
+                                    <td>GND</td>
+                                    <td><span class="pin">G (GND)</span></td>
+                                    <td>Земля</td>
+                                </tr>
+                                <tr>
+                                    <td></td>
+                                    <td>SCL</td>
+                                    <td><span class="pin">GPIO 9</span></td>
+                                    <td>I2C Clock (можно переназначить в веб-панели)</td>
+                                </tr>
+                                <tr>
+                                    <td></td>
+                                    <td>SDA</td>
+                                    <td><span class="pin">GPIO 8</span></td>
+                                    <td>I2C Data (можно переназначить в веб-панели)</td>
+                                </tr>
+                                <tr>
+                                    <td><strong>Кнопка (опц.)</strong></td>
+                                    <td>VCC</td>
+                                    <td><span class="pin">3.3V</span></td>
+                                    <td><strong>Не подавайте</strong> 5V на кнопку</td>
+                                </tr>
+                                <tr>
+                                    <td></td>
+                                    <td>I/O (SIG)</td>
+                                    <td><span class="pin">GPIO 10</span></td>
+                                    <td>Сигнальный вход (можно переназначить в веб-панели)</td>
+                                </tr>
+                                <tr>
+                                    <td></td>
+                                    <td>GND</td>
+                                    <td><span class="pin">G (GND)</span></td>
+                                    <td>Разветвитель или пайка к общей земле</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="assembly-section">
+                        <h3>🛠️ Сборка за 5 шагов</h3>
+                        <p class="assembly-intro">Напечатанный на 3D-принтере корпус собирается <strong>без винтов и инструментов</strong>:</p>
+                        <ol class="assembly-steps">
+                            <li><strong>Напечатайте корпус:</strong> он состоит из двух деталей (основной корпус и крышка) с направляющими под плотную защёлку.</li>
+                            <li><strong>Подготовьте компоненты:</strong> спаяйте или соедините детали проводами по таблице выше.</li>
+                            <li><strong>Вставьте дисплей:</strong> опустите OLED сверху в направляющий паз. Внутренние упоры выровняют экран строго по окну.</li>
+                            <li><strong>Установите электронику:</strong> уложите микроконтроллер внутрь корпуса.
+                                <div style="margin: 8px 0; font-size: 0.95em;">
+                                    <strong>Совет по сенсорной кнопке:</strong> приложите сенсор TTP223 к верхней стенке корпуса. Жёсткие провода удержат его сами, мягкие можно зафиксировать каплей клея или кусочком скотча.
+                                </div>
+                                <div class="note-box design">
+                                    <strong>Заметка о конструкции:</strong> ESP32 лежит внутри корпуса свободно, без жёсткого крепежа. Так остаётся запас места для дополнительных датчиков, аккумулятора или других модулей. После закрытия крышки плата практически не смещается при подключении USB-кабеля.
+                                </div>
+                                Совместите крышку с пазами корпуса и защёлкните её.
+                            </li>
+                            <li><strong>Подключите питание:</strong> вставьте кабель USB-C в вырез на задней стенке.
+                                <div class="note-box warning">
+                                    <strong>Если плата перезагружается по кругу:</strong> отключите кабель, зажмите кнопку <strong>BOOT</strong> на плате, подключите USB, удерживая кнопку, и отпустите через 2 секунды. Плата войдёт в режим загрузки прошивки (Download Mode).
+                                </div>
+                            </li>
+                        </ol>
+                    </div>
+
+                    <div class="info-box flex-row" style="margin-top: 25px;">
+                        <div>
+                            <strong>🖨️ Корпус для 3D-печати</strong><br>
+                            <p style="margin-top: 5px;">
+                                Файлы STL / 3MF корпуса доступны на MakerWorld — вместе с <strong>готовым профилем печати</strong> и подобранными параметрами.
+                            </p>
+                        </div>
+                        <a href="https://makerworld.com/en/models/2270326-tinytosh-mini-retro-pc-smart-wifi-display-esp32" target="_blank" class="btn" style="min-width: 140px; font-size: 0.9rem;">Скачать STL/3MF</a>
+                    </div>
+
+                    <details open>
+                        <summary>📸 Фотографии сборки</summary>
+                        <div class="assembly-container">
+                            <div class="assembly-grid">
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_0.jpg" alt="Детали напечатанного корпуса" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">1. Детали напечатанного корпуса</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_1.jpg" alt="Защёлкивающееся соединение" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">2. Защёлкивающееся соединение корпуса</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_2.jpg" alt="Подключение перемычками" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">3. Вариант А: подключение перемычками</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_3.jpg" alt="Пайка с кнопкой" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">4. Вариант Б: пайка с кнопкой</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_4.jpg" alt="Установка деталей с перемычками" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">5. Установка деталей (перемычки)</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_5.jpg" alt="Установка спаянных деталей" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">6. Установка деталей (пайка + кнопка)</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_6.jpg" alt="Итоговый результат" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">7. Итоговый результат</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/assembly_7.jpg" alt="Вид сзади с USB-C" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">8. Вид сзади с подключённым USB-C</div>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+            </section>
+
+            <section>
+                <h2>Шаг 2. Прошивка устройства</h2>
+                <div class="step">
+                    <h3 class="step-subtitle">Веб-установщик</h3>
+                    <p>Самый простой способ: подключите <strong>ESP32-C3</strong> к компьютеру по USB и нажмите кнопку ниже. Понадобится браузер на базе Chromium (Chrome, Edge, Opera, Brave). На русской странице автоматически шьётся сборка с русским языком по умолчанию (язык всегда можно сменить в веб-панели).</p>
+                    
+                    <esp-web-install-button manifest="manifest-ru.json">
+                        <button slot="activate" class="btn">Подключить и прошить (RU)</button>
+                    </esp-web-install-button>
+
+                    <hr class="step-divider">
+
+                    <h3 class="step-subtitle">Ручная установка</h3>
+                    <p>
+                        Если веб-установщик не подходит или вы хотите доработать прошивку в <strong>Arduino IDE</strong> или <strong>PlatformIO</strong>, скачайте исходный код напрямую.
+                    </p>
+
+                    <div class="note-box alert" style="margin-bottom: 20px;">
+                        <strong>⚠️ Требования для сборки</strong><br>
+                        Для компиляции нужны внешние библиотеки (<em>WiFiManager, ArduinoJson, Adafruit SSD1306, Adafruit GFX Library, U8g2_for_Adafruit_GFX, OneButton, PubSubClient</em>).
+                        <br>
+                        Список зависимостей и параметров платы есть в разделе <strong>«Сборка прошивки»</strong> файла README на GitHub.
+                    </div>
+                    
+                    <div class="info-box flex-row source-code">
+                        <div>
+                            <strong>📦 Исходный код</strong><br>
+                            <span class="small-desc">Скачайте актуальный код из репозитория GitHub.</span>
+                        </div>
+                        <a href="https://github.com/f0nwa/Tinytosh" target="_blank" class="btn btn-github">
+                            <span class="btn-icon-spacer">★</span> Скачать на GitHub
+                        </a>
+                    </div>
+                </div>
+            </section>
+
+            <section>
+                <h2>Шаг 3. Первичная настройка Wi-Fi</h2>
+                <div class="step">
+                    <ol>
+                        <li>
+                            <strong>Подключитесь к устройству:</strong> найдите на телефоне или ПК Wi-Fi сеть <code>Tinytosh</code> и подключитесь к ней.
+                            <br>🔑 Пароль: <code>Tinytosh</code>
+                        </li>
+                        <li>
+                            <strong>Укажите данные домашнего Wi-Fi:</strong> страница настройки должна открыться автоматически.
+                            <br><span class="small-note"><em>(Если не открылась, перейдите в браузере по адресу <code>192.168.4.1</code>.)</em></span>
+                            <br>Нажмите кнопку <strong>Configure WiFi</strong>, выберите вашу сеть и введите пароль.
+                        </li>
+                        <li>
+                            <strong>Запомните IP и имя:</strong> устройство подключится к сети — смотрите на OLED-экран!
+                            <br>После подключения на нём появятся надпись <strong>«Wi-Fi подключён!»</strong>, <strong>IP-адрес</strong> (например, <code>192.168.0.100</code>) и уникальное <strong>имя устройства</strong> (например, <code>tinytosh-ab12</code>).
+                            <div class="note-box alert">
+                                ⚠️ <strong>Обратите внимание:</strong> этот экран показывается всего <strong>3 секунды</strong>. Если не успели прочитать, просто переподключите питание.
+                            </div>
+                        </li>
+                        <li>
+                            <strong>Откройте веб-панель:</strong> верните телефон или ПК в вашу <strong>домашнюю сеть Wi-Fi</strong> и введите в браузере IP-адрес или локальное имя (например, <code>http://tinytosh-ab12.local</code>).
+                        </li>
+                    </ol>
+
+                    <details open>
+                        <summary>📸 Пошаговое подключение</summary>
+                        <div class="assembly-container">
+                            <div class="assembly-grid">
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/connection_1.jpg" alt="Экран в режиме точки доступа" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">1. Экран показывает «Нет подключения Wi-Fi»</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/connection_2.jpg" alt="Настройки Wi-Fi на телефоне" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">2. Подключитесь к сети «Tinytosh»</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/connection_3.jpg" alt="Портал WiFiManager" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">3. Нажмите «Configure WiFi»</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/connection_4.jpg" alt="Ввод данных домашнего Wi-Fi" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">4. Введите данные домашнего Wi-Fi</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/connection_5.jpg" alt="IP-адрес на OLED" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">5. Готово! Запомните IP-адрес и имя</div>
+                                </div>
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/connection_6.jpg" alt="Открытая веб-панель" class="real-photo">
+                                    </div>
+                                    <div class="assembly-caption">6. Откройте локальное имя или IP в браузере</div>
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+            </section>
+
+            <section>
+                <h2>Шаг 4. Настройка веб-панели</h2>
+                <p>Откройте <strong>веб-панель</strong> по IP-адресу устройства (или локальному имени <code>.local</code>) и настройте экраны под себя:</p>
+                
+                <div class="highlight-feature">
+                    <div class="feature-header">✨ Главная идея: модульный дашборд</div>
+                    <p>
+                        Tinytosh задуман так, чтобы вы могли собрать именно свой набор экранов — от минималистичных часов до полноценного настольного информационного центра.
+                    </p>
+
+                    <div class="feature-section-title">Модульные экраны и сортировка</div>
+                    <p class="desc">
+                        <strong>Как это работает:</strong> у каждого раздела в веб-панели есть главный флажок включения.
+                        <br>• <strong>Сняли флажок:</strong> экран полностью исключается из ротации, а его настройки сворачиваются.
+                        <br>• <strong>Поставили флажок:</strong> настройки раскрываются, и экран появляется в цикле показа.
+                    </p>
+                    <p class="example">
+                        <em>Пример: оставьте включённым только «Монитор ПК», чтобы сделать выделенный системный монитор, или включите все экраны сразу.</em>
+                    </p>
+                    <div class="feature-section-title">Порядок экранов перетаскиванием</div>
+                    <p>
+                        Управляйте последовательностью показа в панели <strong>«Порядок экранов»</strong>. Потяните за значок ☰, чтобы переставить активные экраны в нужном порядке — панели настроек перестроятся следом.
+                    </p>
+
+                    <details open class="dark-mode">
+                        <summary>🎥 Демо интерфейса</summary>
+                        <div class="assembly-container">
+                            <div class="assembly-item">
+                                <div class="assembly-img-wrapper">
+                                    <img src="img/web_panel_demo.gif" alt="Демо веб-панели" style="width: 100%; height: auto; object-fit: contain;">
+                                </div>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+
+                <div class="feature-stack">
+
+                    <div class="feature-item global-item">
+                        <div class="feature-header">🔌 Настройка железа</div>
+                        <p>Переназначайте пины прямо из веб-панели без правки кода:</p>
+                        <ul>
+                            <li><strong>Пины I2C:</strong> выберите SDA и SCL под вашу версию платы ESP32 или собственную разводку.</li>
+                            <li><strong>Тип и пин кнопки:</strong> укажите, что подключено — сенсорная кнопка TTP223 или физическая кнопка, и задайте её GPIO-пин.</li>
+                            <li><strong>Защита от ошибок:</strong> интерфейс не даст назначить один и тот же пин на два разных сигнала.</li>
+                        </ul>
+                    </div>
+                    
+                    <div class="feature-item global-item">
+                        <div class="feature-header">⚙️ Общие настройки</div>
+
+                        <div class="feature-section-title">🌐 Выбор языка (EN / RU)</div>
+                        <p>В шапке веб-панели есть быстрый переключатель <strong>EN | RU</strong>, а в «Общих настройках» — два раздельных выбора: <strong>Язык интерфейса</strong> (веб-панель и TinytoshPC) и <strong>Язык экрана OLED</strong> (подписи, даты, статусы и кириллица на самом дисплее).</p>
+                        
+                        <div class="feature-section-title">🎨 Процедурная тема OLED</div>
+                        <p>Веб-панель и приложение для ПК строят всю палитру на основе 4 базовых цветов:</p>
+                        <ul>
+                            <li><strong>Фон приложения:</strong> основной тёмный слой страницы.</li>
+                            <li><strong>Поверхность / панели:</strong> фон карточек и секций.</li>
+                            <li><strong>Основной акцент:</strong> активные кнопки, значения и подсветка.</li>
+                            <li><strong>Основной текст:</strong> цвет заголовков и основного текста.</li>
+                        </ul>
+                        <p class="help-text">Все оттенки наведения, границы и приглушённые подписи рассчитываются автоматически.</p>
+
+                        <details open>
+                            <summary>📸 Примеры тем</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper">
+                                            <img src="img/theme_1.png" alt="Пример темы 1" style="object-fit: cover; object-position: top;">
+                                        </div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper">
+                                            <img src="img/theme_2.png" alt="Пример темы 2" style="object-fit: cover; object-position: top;">
+                                        </div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper">
+                                            <img src="img/theme_3.png" alt="Пример темы 3" style="object-fit: cover; object-position: top;">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+
+                        <div class="feature-section-title">Визуальные эффекты</div>
+                        <p>Настройте переходы между экранами на OLED:</p>
+                        <ul>
+                            <li><strong>Активные анимации:</strong> отметьте нужные эффекты (сдвиг, растворение, шторка, жалюзи). Если выбрано несколько, они чередуются случайно.</li>
+                            <li><strong>Формат времени:</strong> 24-часовой или 12-часовой (AM/PM) — действует и на экране, и в веб-панели.</li>
+                        </ul>
+
+                        <details open>
+                            <summary>🎥 Демо анимаций</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-item">
+                                    <div class="assembly-img-wrapper">
+                                        <img src="img/animations.gif" alt="Демо переходов между экранами" style="width: 100%; height: auto; object-fit: contain;">
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+
+                        <div class="feature-section-title">Логика управления</div>
+                        <ul>
+                            <li><strong>Автопереключение экранов:</strong> если включено, экраны листаются автоматически; если выключено, переключение идёт только кнопкой.</li>
+                            <li><strong>Интервал смены экрана:</strong> время показа каждого экрана (в секундах).</li>
+                            <li><strong>Интервал синхронизации:</strong> общая частота опроса API (в минутах). Для погоды, AQI, акций, криптовалют, валют, МКС и радара полётов можно задать свой индивидуальный интервал в настройках конкретного экрана.</li>
+                        </ul>
+
+                        <div class="feature-section-title">🌙 Ночной режим и энергосбережение</div>
+                        <p>Задайте тихое расписание, чтобы экран не мешал спать и экономил запросы к API.</p>
+                        <ul>
+                            <li><strong>Действие с экраном:</strong> <em>без изменений</em>, <em>затемнить экран</em> (минимальная контрастность), <em>выключить экран</em> или <em>затемнить, затем выключить</em>.</li>
+                            <li><strong>Начало затемнения:</strong> дополнительное поле времени для плавного перехода «затемнить → выключить».</li>
+                            <li><strong>Умная защёлка:</strong> ночной режим дожидается перехода на первый (главный) экран, прежде чем применить затемнение и остановить ротацию.</li>
+                            <li><strong>Экономия запросов:</strong> ночью фоновое обновление данных замедляется в 10 раз.</li>
+                            <li><strong>Временное пробуждение:</strong> если экран выключен, нажатие кнопки включает его на минимальной яркости на 30 секунд.</li>
+                        </ul>
+
+                        <div class="feature-section-title">Локация и часовой пояс</div>
+                        <p>Используются для часов, погоды, качества воздуха, восхода/заката, Луны и праздников.</p>
+                        <ul>
+                            <li><strong>Автоопределение по IP:</strong> автоматически определяет город, координаты, страну и часовой пояс.</li>
+                            <li><strong>Ручной ввод:</strong> можно точно указать город, широту, долготу, страну и часовой пояс вручную.</li>
+                        </ul>
+                        <span class="api-tag">Источник: ipwho.is</span>
+                    </div>
+                    
+                    <div class="feature-item">
+                        <div class="feature-header">👆 Управление кнопкой</div>
+                        <p>И сенсорная кнопка TTP223, и физическая кнопка (выберите тип в «Настройке железа») поддерживают три действия:</p>
+                        <ul>
+                            <li><strong>Одиночное нажатие:</strong> переход к следующему активному экрану (или временное пробуждение в ночном режиме).</li>
+                            <li><strong>Двойное нажатие:</strong> возврат к предыдущему экрану.</li>
+                            <li><strong>Долгое удержание:</strong> блокировка или разблокировка автопереключения, чтобы закрепить нужный экран.</li>
+                        </ul>
+                    </div>
+
+                    <div class="feature-item" id="screen-clock">
+                        <div class="feature-header">🕒 Интернет-часы</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывают точное время и дату с автоматической синхронизацией по NTP для вашего часового пояса.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Показывать дату под часами:</strong> включите полную дату или оставьте только крупные цифры времени.</li>
+                        </ul>
+                        <div class="feature-section-title">Макет</div>
+                        <p>
+                            <strong>Стандартный:</strong> время сверху (размер 3) и день недели с датой снизу.<br>
+                            <strong>Минимализм:</strong> без даты часы увеличиваются до максимального размера (размер 4) строго по центру экрана.
+                        </p>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_clock.png" alt="Макет часов"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_clock.jpg" alt="Фото часов" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-calendar">
+                        <div class="feature-header">📅 Календарь и праздники</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает текущую дату, сетку месяца и государственные праздники выбранной страны.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Начало недели:</strong> с понедельника или с воскресенья.</li>
+                            <li><strong>Показывать праздники:</strong> в праздничный день вместо дня недели выводится название праздника (на русском в режиме RU), а число инвертируется в сетке.</li>
+                            <li><strong>Минимализм:</strong> скрывает сетку месяца и выводит крупную дату по центру.</li>
+                        </ul>
+                        <div class="feature-section-title">Макет</div>
+                        <p>
+                            <strong>Стандартный:</strong> слева крупное число, месяц, год и день недели / праздник; справа сетка месяца с выделением сегодняшнего дня и праздников.<br>
+                            <strong>Минимализм:</strong> только дата по центру экрана.
+                        </p>
+                        <span class="api-tag">Источник: date.nager.at</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_calendar.png" alt="Макет календаря"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_calendar.jpg" alt="Фото календаря" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-weather">
+                        <div class="feature-header">🌤️ Погодная станция</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Загружает текущую погоду и дополнительные метеопоказатели для вашей локации.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Единицы температуры:</strong> Цельсий (°C) или Фаренгейт (°F).</li>
+                            <li><strong>Округлять температуру:</strong> целые числа (22°) или с десятыми (21,8°).</li>
+                            <li><strong>Макет:</strong> «С шапкой» (город, время и до 3 параметров снизу) или «Без шапки» (крупная температура слева и до 6 параметров списком справа).</li>
+                            <li><strong>Дополнительные параметры:</strong> ощущается как, влажность, скорость ветра, вероятность осадков, давление, видимость.</li>
+                            <li><strong>Свой интервал обновления:</strong> независимая частота обновления для погоды.</li>
+                        </ul>
+                        <span class="api-tag">Источник: api.open-meteo.com</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_weather.png" alt="Погода с шапкой — макет"></div>
+                                        <div class="assembly-caption">С шапкой — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_weather.jpg" alt="Погода с шапкой — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">С шапкой — фото</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_weather_headless.png" alt="Погода без шапки — макет"></div>
+                                        <div class="assembly-caption">Без шапки — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_weather_headless.jpg" alt="Погода без шапки — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Без шапки — фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-aqi">
+                        <div class="feature-header">🍃 Качество воздуха (AQI)</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Отслеживает локальный индекс качества воздуха (AQI) и концентрации загрязнителей.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <div class="info-box">
+                            <strong>Разница стандартов:</strong> стандарт США (0–500) ориентирован на пороги риска для здоровья; европейский стандарт (0–100+) учитывает концентрации PM2.5, PM10 и NO2.
+                        </div>
+                        <ul>
+                            <li><strong>Макет:</strong> «С шапкой» (до 3 показателей) или «Без шапки» (до 6 показателей).</li>
+                            <li><strong>Дополнительные параметры:</strong> PM2.5, PM10, диоксид азота (NO2), угарный газ (CO), углекислый газ (CO2), диоксид серы (SO2), озон, пыль, УФ-индекс, метан.</li>
+                            <li><strong>Свой интервал обновления:</strong> независимый период опроса API.</li>
+                        </ul>
+                        <span class="api-tag">Источник: air-quality-api.open-meteo.com</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_aqi.png" alt="AQI с шапкой — макет"></div>
+                                        <div class="assembly-caption">С шапкой — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_aqi.jpg" alt="AQI с шапкой — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">С шапкой — фото</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_aqi_headless.png" alt="AQI без шапки — макет"></div>
+                                        <div class="assembly-caption">Без шапки — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_aqi_headless.jpg" alt="AQI без шапки — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Без шапки — фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-daylight">
+                        <div class="feature-header">☀️ Световой день</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает точное время восхода, заката, солнечного полудня и длительность светового дня (или ночи) с живой шкалой прогресса.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Минимализм:</strong> скрывает нижнюю шкалу прогресса и центрирует три основных времени.</li>
+                        </ul>
+                        <span class="api-tag">Источник: api.sunrise-sunset.org</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_daylight.png" alt="Макет светового дня"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_daylight.jpg" alt="Фото светового дня" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-moon">
+                        <div class="feature-header">🌑 Фаза Луны</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Динамически рисует текущую фазу Луны по реальному проценту освещённости, показывает название фазы, время восхода и захода Луны.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Минимализм:</strong> скрывает время восхода/захода и процент освещённости, увеличивая диск Луны по центру.</li>
+                        </ul>
+                        <span class="api-tag">Источник: api.sunrise-sunset.org</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_moon.png" alt="Макет Луны"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_moon.jpg" alt="Фото Луны" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-iss">
+                        <div class="feature-header">🛰️ Трекер МКС</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает положение Международной космической станции в реальном времени: страну или океан под ней, высоту, скорость и расстояние от вас. Между синхронизациями станция продолжает двигаться по расчётной орбите.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Режим отображения:</strong> «Карта мира с орбитой» или компактный «Текст (минимализм)».</li>
+                            <li><strong>Единицы измерения:</strong> километры (км, км/ч) или мили (ми, ми/ч).</li>
+                            <li><strong>Свой интервал обновления:</strong> по умолчанию каждую минуту, можно задать свой.</li>
+                        </ul>
+                        <span class="api-tag">Источник: wheretheiss.at</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_iss_map.png" alt="МКС карта — макет"></div>
+                                        <div class="assembly-caption">Карта — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_iss_map.jpg" alt="МКС карта — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Карта — фото</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_iss_text.png" alt="МКС текст — макет"></div>
+                                        <div class="assembly-caption">Текст — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_iss_text.jpg" alt="МКС текст — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Текст — фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-flight">
+                        <div class="feature-header">🛩️ Радар полётов</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Отслеживает самолёты рядом с вами — на многоцелевом радаре или на отдельном экране ближайшего борта.</p>
+                        <div class="info-box">
+                            <strong>Совет:</strong> для максимальной точности радара укажите точные координаты вручную в <strong>«Общих настройках» → «Ручной ввод локации»</strong>.
+                        </div>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Режим радара:</strong> «Радар (несколько бортов)» или «Ближайший борт» с маршрутом и характеристиками.</li>
+                            <li><strong>Радиус поиска:</strong> в морских милях.</li>
+                            <li><strong>Единицы измерения:</strong> авиационные (уз / фт) или метрические (км/ч / м).</li>
+                            <li><strong>Основная и дополнительная строки:</strong> позывной, высота, скорость, дистанция, курс, тип борта или маршрут.</li>
+                            <li><strong>Скрывать пустой экран:</strong> пропускать экран, если поблизости нет самолётов.</li>
+                        </ul>
+                        <span class="api-tag">Источник: api.adsb.lol</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_flight_radar.png" alt="Радар — макет"></div>
+                                        <div class="assembly-caption">Радар — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_flight_radar.jpg" alt="Радар — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Радар — фото</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_flight_closest.png" alt="Ближайший борт — макет"></div>
+                                        <div class="assembly-caption">Ближайший борт — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_flight_closest.jpg" alt="Ближайший борт — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Ближайший борт — фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-population">
+                        <div class="feature-header">🌍 Население</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Живой посекундный счётчик населения мира и вашей страны, рассчитываемый по данным переписи и годовым темпам роста.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Выбор счётчиков:</strong> население мира, население страны или оба сразу (в разделённом экране).</li>
+                        </ul>
+                        <span class="api-tag">Источник: data.worldbank.org</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_population.png" alt="Макет населения"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_population.jpg" alt="Фото населения" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-stock">
+                        <div class="feature-header">📊 Акции</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает актуальные котировки около 100 мировых акций и ETF с дневным изменением в процентах.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>До 5 акций одновременно:</strong> экран по очереди листает выбранные бумаги.</li>
+                            <li><strong>Формат названия:</strong> краткий тикер (AAPL) или полное название компании (Apple Inc.).</li>
+                            <li><strong>Свой интервал обновления:</strong> независимая частота обновления.</li>
+                        </ul>
+                        <span class="api-tag">Источник: query1.finance.yahoo.com</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_stock.png" alt="Макет акций"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_stock.jpg" alt="Фото акций" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-crypto">
+                        <div class="feature-header">📈 Криптовалюты</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает актуальный курс в USD и изменение за 24 часа для топ-75 криптовалют.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>До 5 монет одновременно:</strong> плавная ротация по выбранным монетам.</li>
+                            <li><strong>Формат названия:</strong> тикер (BTC) или полное название (Bitcoin).</li>
+                            <li><strong>Свой интервал обновления:</strong> независимая частота обновления.</li>
+                        </ul>
+                        <span class="api-tag">Источник: api.coinlore.net</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_crypto.png" alt="Макет криптовалют"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_crypto.jpg" alt="Фото криптовалют" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-currency">
+                        <div class="feature-header">💱 Курсы валют</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает актуальные курсы более чем 150 мировых валют.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>До 5 пар одновременно:</strong> например, USD → RUB или EUR → USD.</li>
+                            <li><strong>Множитель:</strong> 1, 10, 100 или 1000 единиц базовой валюты для удобного чтения мелких курсов.</li>
+                            <li><strong>Формат названия:</strong> код валюты (USD) или полное название.</li>
+                            <li><strong>Свой интервал обновления:</strong> независимая частота обновления.</li>
+                        </ul>
+                        <span class="api-tag">Источник: cdn.jsdelivr.net/@fawazahmed0/currency-api</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_currency.png" alt="Макет валют"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_currency.jpg" alt="Фото валют" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-pc">
+                        <div class="feature-header">🖥️ Монитор ПК</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Принимает телеметрию от приложения Tinytosh PC по USB или Wi-Fi: загрузку CPU (%), использование RAM (%), диска (%) и скорость загрузки сети.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Скрывать пустой экран:</strong> автоматически пропускать экран, когда ПК выключен или не подключён.</li>
+                        </ul>
+                        <span class="api-tag">Источник: Tinytosh PC</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_pc.png" alt="Макет монитора ПК"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_pc.jpg" alt="Фото монитора ПК" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+                    
+                    <div class="feature-item" id="screen-media">
+                        <div class="feature-header">🎵 Медиа ПК</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Показывает текущий трек, исполнителя, альбом и статус воспроизведения с ПК (Spotify, браузеры, Apple Music и др.), включая кириллические названия.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Скрывать пустой экран:</strong> автоматически скрывать экран, если ничего не играет.</li>
+                        </ul>
+                        <span class="api-tag">Источник: Tinytosh PC</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экрана</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_media.png" alt="Макет медиа"></div>
+                                        <div class="assembly-caption">Макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_media.jpg" alt="Фото медиа" class="real-photo"></div>
+                                        <div class="assembly-caption">Реальное фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div class="feature-item" id="screen-bambu">
+                        <div class="feature-header">🖨️ 3D-принтер Bambu Lab</div>
+                        <div class="feature-section-title">Назначение</div>
+                        <p>Подключается к вашему 3D-принтеру Bambu Lab по локальной сети (MQTT) и выводит телеметрию печати в реальном времени.</p>
+                        <div class="feature-section-title">Настройки</div>
+                        <ul>
+                            <li><strong>Серийный номер и код доступа:</strong> их можно посмотреть на экране принтера в разделе <em>Settings → Network (WLAN)</em>.</li>
+                            <li><strong>IP-адрес принтера:</strong> необязательное поле — Tinytosh умеет сам находить принтер в локальной сети.</li>
+                            <li><strong>Скрывать пустой экран:</strong> пропускать экран, когда принтер офлайн.</li>
+                        </ul>
+                        <div class="feature-section-title">Макет</div>
+                        <ul>
+                            <li><strong>Ожидание (Idle):</strong> иконка принтера, статус ожидания и текущие температуры сопла и стола.</li>
+                            <li><strong>Печать:</strong> прогресс (%), оставшееся время (мин), слои, имя файла, фактические и целевые температуры, скорости вентиляторов.</li>
+                        </ul>
+                        <span class="api-tag">Источник: Bambu Lab (MQTT)</span>
+                        <details open>
+                            <summary>📸 Предпросмотр экранов</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_bambu_idle.png" alt="Bambu ожидание — макет"></div>
+                                        <div class="assembly-caption">Ожидание — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_bambu_idle.jpg" alt="Bambu ожидание — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Ожидание — фото</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/render_bambu_active.png" alt="Bambu печать — макет"></div>
+                                        <div class="assembly-caption">Печать — макет</div>
+                                    </div>
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper"><img src="img/real_bambu_active.jpg" alt="Bambu печать — фото" class="real-photo"></div>
+                                        <div class="assembly-caption">Печать — фото</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                </div>
+            </section>
+
+            <section>
+                <h2>Шаг 5. Приложение для ПК</h2>
+                <div class="step">
+                    <p>Для работы режимов <strong>«Монитор ПК»</strong> и <strong>«Медиа ПК»</strong> нужно лёгкое десктопное приложение Tinytosh PC. Оно считывает системную телеметрию и отправляет её на Tinytosh по USB или Wi-Fi.</p>
+                    
+                    <div class="app-screenshot-grid">
+                        <img src="img/tinytosh-pc-1.png" alt="Tinytosh PC главный экран" class="app-screenshot">
+                        <img src="img/tinytosh-pc-2.png" alt="Tinytosh PC настройки" class="app-screenshot">
+                    </div>
+
+                    <div class="app-features" style="margin-bottom: 25px;">
+                        <div class="feature-section-title" style="margin-top: 0;">Ключевые возможности</div>
+                        <ul style="margin-top: 10px;">
+                            <li><strong>Нативный мониторинг железа и медиа:</strong> читает CPU, RAM, диск, сеть и текущий медиапоток напрямую из ОС без AIDA64 и HWiNFO.</li>
+                            <li><strong>Беспроводная телеметрия и автопоиск (mDNS):</strong> автоматически находит Tinytosh в локальной сети.</li>
+                            <li><strong>Умное переключение USB ↔ Wi-Fi:</strong> отдаёт приоритет кабелю USB, а при отключении кабеля незаметно переходит на Wi-Fi.</li>
+                            <li><strong>Живой терминал логов USB:</strong> показывает отладочные логи ESP32 прямо в окне приложения.</li>
+                            <li><strong>Привязка к активному ПК:</strong> несколько компьютеров в одной сети не перебивают друг друга.</li>
+                            <li><strong>Двусторонняя синхронизация и локализация (EN / RU):</strong> дублирует все настройки веб-панели, синхронизирует язык с устройством и сворачивается в системный трей.</li>
+                        </ul>
+                    </div>
+
+                    <div id="loading-text">Загрузка последней версии…</div>
+
+                    <div class="btn-container">
+                        <a href="https://github.com/VladimirGitsarev/Tinytosh/releases/latest" id="btn-win" class="btn">Windows (.exe)</a>
+                        <a href="https://github.com/VladimirGitsarev/Tinytosh/releases/latest" id="btn-mac" class="btn">macOS (.dmg)</a>
+                        <a href="https://github.com/VladimirGitsarev/Tinytosh/releases/latest" id="btn-linux" class="btn">Linux (.deb)</a>
+                    </div>
+
+                    <div class="info-box security-warning">
+                        <strong>⚠️ О предупреждениях безопасности</strong><br>
+                        <p>
+                            Это открытый некоммерческий проект без платных сертификатов подписи кода Microsoft и Apple, поэтому браузер или ОС могут показать предупреждение о неизвестном издателе.
+                        </p>
+                        <p>
+                            Весь код открыт — вы можете <a href="https://github.com/f0nwa/Tinytosh" target="_blank" style="color: var(--accent);">проверить исходники на GitHub</a> или собрать приложение самостоятельно.
+                        </p>
+                    </div>
+
+                    <div class="os-grid">
+                        <div class="os-card">
+                            <strong class="os-title">Пользователям Windows:</strong><br>
+                            <span class="os-note">
+                                Браузер может задержать загрузку — нажмите <em>«Сохранить»</em>. При появлении SmartScreen выберите <em>«Подробнее → Выполнить в любом случае»</em>.
+                            </span>
+                        </div>
+                        <div class="os-card">
+                            <strong class="os-title">Пользователям macOS:</strong><br>
+                            <span class="os-note">
+                                Если система пишет «Приложение повреждено» или не даёт его открыть, перенесите его в «Программы» и выполните в Терминале:<br>
+                                <code class="os-cmd">xattr -cr /Applications/TinytoshPC.app</code>
+                            </span>
+                        </div>
+                    </div>
+                    
+                    <p class="linux-footer">
+                        🐧 <strong>Пользователям Linux:</strong> всё просто работает из коробки.
+                    </p>
+                </div>
+            </section>
+
+            <section>
+                <h2>Шаг 6. Пользуйтесь и дорабатывайте</h2>
+                <div class="step">
+                    <p><strong>Поздравляем!</strong> Ваш Tinytosh собран, прошит и готов к работе.</p>
+                    <div class="success-img-container">
+                        <img src="img/success.gif" alt="Готово!" class="success-img">
+                    </div>
+                    <p>Tinytosh — <strong>открытый проект</strong>, и его легко адаптировать под свои задачи.</p>
+                    
+                    <h3 class="step-subtitle-make">Сделайте его своим</h3>
+                    <ul class="make-list">
+                        <li><strong>Меняйте код:</strong> настраивайте шрифты, макеты экранов и скорость анимаций.</li>
+                        <li><strong>Добавляйте модули:</strong> пишите свои экраны и интеграции с любыми API.</li>
+                        <li><strong>Делитесь сборкой:</strong> публикуйте ремиксы корпуса и предлагайте улучшения.</li>
+                    </ul>
+
+                    <div class="info-box idea">
+                        <strong>💡 Есть идея?</strong><br>
+                        Если придумали новый экран, нашли ошибку или хотите показать свою сборку — присоединяйтесь на удобной площадке.
+                    </div>
+
+                    <div class="btn-container centered">
+                        <a href="https://makerworld.com/en/models/2270326-tinytosh-mini-retro-pc-smart-wifi-display-esp32" target="_blank" class="btn btn-makerworld">MakerWorld</a>
+                        <a href="https://github.com/f0nwa/Tinytosh/issues" target="_blank" class="btn btn-github btn-wide">GitHub Issues</a>
+                    </div>
+                </div>
+            </section>
+
+            <footer class="page-footer">
+                Tinytosh — открытый DIY-проект. Все данные загружаются из бесплатных API.<br>
+                <a href="https://github.com/f0nwa/Tinytosh" class="footer-link">Исходный код на GitHub</a>
+            </footer>
+        </div>
+
+        <script src="script.js"></script>
+
+    </body>
+</html>
