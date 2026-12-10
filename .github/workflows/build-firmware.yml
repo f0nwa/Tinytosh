@@ -35,47 +35,30 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pio-
 
-      - name: Install PlatformIO & esptool
-        run: pip install --upgrade platformio "esptool>=4.7,<5"
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
 
       - name: Build EN firmware (default)
-        run: pio run -d TinytoshESP32 -e esp32-c3-supermini
-
-      - name: Build RU firmware (default)
-        run: pio run -d TinytoshESP32 -e esp32-c3-supermini-ru
-
-      - name: Run C++ host tests
-        run: |
-          c++ -std=c++17 -Wall -Wextra tests/display_i18n_test.cpp -o /tmp/display_i18n_test && /tmp/display_i18n_test
-          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I TinytoshESP32/.pio/libdeps/esp32-c3-supermini/ArduinoJson/src tests/location_response_test.cpp -o /tmp/location_response_test && /tmp/location_response_test
-          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I TinytoshESP32/.pio/libdeps/esp32-c3-supermini/ArduinoJson/src tests/moon_response_test.cpp -o /tmp/moon_response_test && /tmp/moon_response_test
-
-      - name: Collect factory binaries
         run: |
           set -euo pipefail
           mkdir -p dist-firmware
-          merge_factory() {
-            local env_name="$1"
-            local out_file="$2"
-            local build_dir="TinytoshESP32/.pio/build/${env_name}"
-            if [ -f "${build_dir}/firmware.factory.bin" ]; then
-              cp "${build_dir}/firmware.factory.bin" "${out_file}"
-            else
-              local boot_app0
-              boot_app0="$(find "$HOME/.platformio/packages" -name boot_app0.bin -print -quit)"
-              echo "Merging ${env_name} with boot_app0=${boot_app0}"
-              ls -la "${build_dir}"
-              python3 -m esptool --chip esp32c3 merge_bin -o "${out_file}" \
-                --flash_mode dio --flash_freq 80m --flash_size 4MB \
-                0x0000 "${build_dir}/bootloader.bin" \
-                0x8000 "${build_dir}/partitions.bin" \
-                0xe000 "${boot_app0}" \
-                0x10000 "${build_dir}/firmware.bin"
-            fi
-          }
-          merge_factory esp32-c3-supermini dist-firmware/Tinytosh.bin
-          merge_factory esp32-c3-supermini-ru dist-firmware/Tinytosh-ru.bin
+          pio run -d TinytoshESP32 -e esp32-c3-supermini
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.factory.bin dist-firmware/Tinytosh.bin
+
+      - name: Build RU firmware (default)
+        run: |
+          set -euo pipefail
+          pio run -d TinytoshESP32 -e esp32-c3-supermini-ru
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.factory.bin dist-firmware/Tinytosh-ru.bin
           ls -lh dist-firmware/
+
+      - name: Run C++ host tests
+        run: |
+          set -euo pipefail
+          ARDUINOJSON_INC="$(find TinytoshESP32/.pio/libdeps -path '*/ArduinoJson/src' -type d -print -quit)"
+          c++ -std=c++17 -Wall -Wextra tests/display_i18n_test.cpp -o /tmp/display_i18n_test && /tmp/display_i18n_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/location_response_test.cpp -o /tmp/location_response_test && /tmp/location_response_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/moon_response_test.cpp -o /tmp/moon_response_test && /tmp/moon_response_test
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
