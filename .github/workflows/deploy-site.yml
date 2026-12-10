@@ -51,8 +51,19 @@ jobs:
           cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.factory.bin Tinytosh-ru.bin
           cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.bin app-ru.bin
           FW_VER="$(grep -oE 'TINYTOSH_FW_VERSION "[^"]+"' TinytoshESP32/structs.h | head -n 1 | cut -d'"' -f2)"
+          python3 -c '
+          import json, sys
+          ver = sys.argv[1]
+          for path in ("manifest.json", "manifest-ru.json"):
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              data["version"] = ver
+              with open(path, "w", encoding="utf-8") as f:
+                  json.dump(data, f, indent=2)
+                  f.write("\n")
+          ' "${FW_VER}"
           printf '{\n  "version": "%s",\n  "en_url": "https://f0nwa.github.io/Tinytosh/app-en.bin",\n  "ru_url": "https://f0nwa.github.io/Tinytosh/app-ru.bin"\n}\n' "${FW_VER}" > version.json
-          cat version.json
+          cat version.json manifest.json manifest-ru.json
           ls -lh Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin
 
       - name: Setup Pages
