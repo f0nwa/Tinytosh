@@ -1,5 +1,45 @@
 # 🖥️ Tinytosh
 
+## Location service in this fork
+
+This fork uses [IPWhois](https://ipwhois.io/documentation) (`http://ipwho.is/`)
+for automatic location detection. It replaces `ip-api.com`, which failed to
+respond on the tested Russian connection. No API key is required.
+
+The firmware validates the coordinates, city, country and nested `timezone.id`
+before updating the configuration. A network error, HTTP error or invalid JSON
+leaves the previous location intact. The existing configuration storage restores
+the last saved location after a restart. Errors are reported in the USB serial
+log with the `TimeService:` prefix; manual location entry continues to work.
+
+The existing HTTP transport is retained: location detection runs before NTP on
+startup, when the device clock is not yet ready for TLS certificate validation.
+Location responses are therefore unencrypted. Automatic detection uses the
+public exit IP seen by the service; a foreign proxy will produce its exit
+location. The free API currently allows 1,000 requests per day per public IP.
+
+Build `TinytoshESP32/` from this branch using the PlatformIO instructions below.
+The bundled `Tinytosh.bin` and the upstream Web Installer still contain the
+original firmware and do not include this change.
+
+The **Build ESP32 Firmware** GitHub Actions workflow compiles the firmware and
+runs the location response tests. A successful run provides a
+`tinytosh-esp32-c3` artifact with the application, bootloader and partition images.
+`firmware.bin` is an application image, not a merged image for flashing at address
+zero; use PlatformIO's upload procedure when flashing from source.
+
+To run the location response validation tests on a computer, use the ArduinoJson
+6 headers installed by PlatformIO:
+
+```sh
+c++ -std=c++11 -I TinytoshESP32 \
+  -I TinytoshESP32/.pio/libdeps/esp32-c3-supermini/ArduinoJson/src \
+  tests/location_response_test.cpp -o /tmp/tinytosh-location-tests
+/tmp/tinytosh-location-tests
+```
+
+---
+
 ![Tinytosh Showcase](img/showcase_1.jpg)
 
 > **The open-source, retro-styled desktop companion.** > Part smart display, part hardware monitor, 100% hackable.
@@ -210,7 +250,7 @@ If you encounter bugs or have feature suggestions, please [Open an Issue](https:
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
-* IP Geolocation by [ip-api](https://ip-api.com/).
+* IP Geolocation by [IPWhois](https://ipwhois.io/documentation).
 * Public Holidays data provided by [Nager.Date](https://date.nager.at/).
 * Weather and AQI data provided by [Open-Meteo](https://open-meteo.com/).
 * Daylight data provided by [Sunrise-Sunset](https://sunrise-sunset.org/).

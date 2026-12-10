@@ -1,0 +1,48 @@
+name: Build ESP32 Firmware
+
+on:
+  push:
+    paths:
+      - 'TinytoshESP32/**'
+      - 'tests/**'
+      - '.github/workflows/build-firmware.yml'
+  pull_request:
+    paths:
+      - 'TinytoshESP32/**'
+      - 'tests/**'
+      - '.github/workflows/build-firmware.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install PlatformIO
+        run: python -m pip install platformio
+      - name: Build ESP32-C3 firmware
+        run: pio run --project-dir TinytoshESP32
+      - name: Test location response validation
+        run: |
+          c++ -std=c++11 -Wall -Wextra -pedantic \
+            -I TinytoshESP32 \
+            -I TinytoshESP32/.pio/libdeps/esp32-c3-supermini/ArduinoJson/src \
+            tests/location_response_test.cpp -o /tmp/tinytosh-location-tests
+          /tmp/tinytosh-location-tests
+      - name: Upload firmware build
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinytosh-esp32-c3
+          path: |
+            TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.bin
+            TinytoshESP32/.pio/build/esp32-c3-supermini/bootloader.bin
+            TinytoshESP32/.pio/build/esp32-c3-supermini/partitions.bin
+          if-no-files-found: error
+          retention-days: 14

@@ -4,6 +4,7 @@
 #include <HTTPClient.h>
 #include <time.h>
 
+#include "LocationResponse.h"
 #include "zones.h"
 
 TimeService::TimeService() {}
@@ -14,39 +15,67 @@ bool TimeService::fetchLocationData(Config& config) {
     return true;
   }
 
-  Serial.println("TimeService: Fetching location from ip-api.com -> " + String(LOCATION_API_URL));
+  Serial.println("TimeService: Fetching location from ipwho.is -> " + String(LOCATION_API_URL));
 
   HTTPClient http;
-  http.begin(LOCATION_API_URL);
-  http.setTimeout(10000); 
-  int httpCode = http.GET();
-  
-  if (httpCode == HTTP_CODE_OK) {
-    String payload = http.getString();
-    DynamicJsonDocument doc(1024);
-    DeserializationError error = deserializeJson(doc, payload);
-
-    if (!error && doc["status"] == "success") {
-      config.latitude = doc["lat"].as<float>();
-      config.longitude = doc["lon"].as<float>();
-      config.timezone = doc["timezone"].as<String>();
-      config.city = doc["city"].as<String>(); 
-      config.country = doc["country"].as<String>(); 
-      config.country_code = doc["countryCode"].as<String>(); 
-      
-      Serial.printf(
-        "TimeService: Success! Location: %s, %s (%s) - Lat: %.4f, Lon: %.4f, TZ: %s\n", 
-        config.city.c_str(), config.country.c_str(), config.country_code.c_str(), config.latitude, config.longitude, config.timezone.c_str()
-      );
-      return true;
-    } else {
-      Serial.printf("TimeService: Location JSON parsing failed or status not 'success': %s\n", error.c_str()); 
-      return false;
-    }
-  } else {
-    Serial.printf("TimeService: ip-api.com HTTP failed, code: %d\n", httpCode); 
+  http.setReuse(false);
+  if (!http.begin(LOCATION_API_URL)) {
+    Serial.println("TimeService: Could not initialize location request; keeping previous location.");
+    http.end();
     return false;
   }
+  http.setConnectTimeout(5000);
+  http.setTimeout(10000);
+  const int httpCode = http.GET();
+  if (httpCode != HTTP_CODE_OK) {
+    if (httpCode < 0) {
+      Serial.printf("TimeService: ipwho.is connection failed: %d (%s); keeping previous location.\n",
+                    httpCode, HTTPClient::errorToString(httpCode).c_str());
+    } else {
+      Serial.printf("TimeService: ipwho.is HTTP %d; keeping previous location.\n", httpCode);
+    }
+    http.end();
+    return false;
+  }
+
+  const String payload = http.getString();
+  http.end();
+
+  // Keep only the fields needed by the device, regardless of the full API size.
+  StaticJsonDocument<256> filter;
+  filter["success"] = true;
+  filter["message"] = true;
+  filter["latitude"] = true;
+  filter["longitude"] = true;
+  filter["timezone"]["id"] = true;
+  filter["city"] = true;
+  filter["country"] = true;
+  filter["country_code"] = true;
+  DynamicJsonDocument doc(1024);
+  const DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
+  if (error) {
+    Serial.printf("TimeService: Location JSON parsing failed: %s; keeping previous location.\n", error.c_str());
+    return false;
+  }
+
+  LocationResponse location;
+  const char* validationError = readLocationResponse(doc.as<JsonVariantConst>(), location);
+  if (validationError) {
+    Serial.printf("TimeService: Invalid location: %s (API message: %s); keeping previous location.\n",
+                  validationError, doc["message"] | "none");
+    return false;
+  }
+
+  config.latitude = location.latitude;
+  config.longitude = location.longitude;
+  config.timezone = location.timezone;
+  config.city = location.city;
+  config.country = location.country;
+  config.country_code = location.country_code;
+  Serial.printf("TimeService: Success! Location: %s, %s (%s) - Lat: %.4f, Lon: %.4f, TZ: %s\n",
+                config.city.c_str(), config.country.c_str(), config.country_code.c_str(),
+                config.latitude, config.longitude, config.timezone.c_str());
+  return true;
 }
 
 String TimeService::lookupPosixTimezone(const String& ianaTimezone) {
