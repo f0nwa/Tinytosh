@@ -2,7 +2,7 @@
 
 # 🖥️ Tinytosh PC Bridge
 
-Официальное десктопное приложение-компаньон для проекта **[Tinytosh](https://github.com/VladimirGitsarev/Tinytosh)**. Написано на Rust и Tauri 2 — лёгкое, быстрое и кроссплатформенное (Windows, macOS, Linux).
+Официальное десктопное приложение-компаньон для проекта **[Tinytosh](https://github.com/f0nwa/Tinytosh)**. Написано на Rust и Tauri 2 — лёгкое, быстрое и кроссплатформенное (Windows, macOS, Linux).
 
 ## ✨ Основные возможности
 

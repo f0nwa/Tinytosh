@@ -162,11 +162,15 @@ document.querySelectorAll('details').forEach((el) => {
     });
 });
 
-const REPO = "VladimirGitsarev/Tinytosh";
+const REPO = "f0nwa/Tinytosh";
+const UPSTREAM_REPO = "VladimirGitsarev/Tinytosh";
 async function fetchLatestRelease() {
     const loading = document.getElementById('loading-text');
     try {
-        const response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`);
+        let response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`);
+        if (!response.ok) {
+            response = await fetch(`https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest`);
+        }
         if (!response.ok) throw new Error("Network response was not ok");
         
         const data = await response.json();
