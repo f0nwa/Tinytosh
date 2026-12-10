@@ -40,7 +40,7 @@ void HardwareService::begin(Config& config) {
     if (config.button_type == "switch") {
         button.setup(config.button_pin, INPUT_PULLUP, true);
     } else {
-        button.setup(config.button_pin, INPUT, false);
+        button.setup(config.button_pin, INPUT_PULLDOWN, false);
     }
     button.attachClick(onClickCb);
     button.attachDoubleClick(onDoubleClickCb);

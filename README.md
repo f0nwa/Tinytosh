@@ -1,3 +1,5 @@
+🌐 Language: **English** | [Русский](README.ru.md)
+
 # 🖥️ Tinytosh
 
 ![Tinytosh Showcase](img/showcase_1.jpg)

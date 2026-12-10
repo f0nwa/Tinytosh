@@ -3,6 +3,10 @@
 
 #include <Arduino.h>
 
+#ifndef TINYTOSH_DEFAULT_LANG
+#define TINYTOSH_DEFAULT_LANG "en"
+#endif
+
 const int MAX_MULTI_ENTRIES = 5;
 const int MAX_RADAR_AIRCRAFT = 6;
 
@@ -67,6 +71,7 @@ enum AnimType {
 struct Holiday {
   String date;
   String name;
+  String local_name;
 };
 
 struct Config {
@@ -93,6 +98,8 @@ struct Config {
   String time_format = "24";
   bool date_display = false;
   unsigned long refresh_interval_min = 15;
+  String ui_lang = TINYTOSH_DEFAULT_LANG;
+  String display_lang = TINYTOSH_DEFAULT_LANG;
 
   // Theme Settings
   String theme_bg = "#000000";

@@ -212,3 +212,33 @@ details[open] summary::after { content: '-'; }
 @media (max-width: 600px) { .lightbox { padding: 20px; } .lightbox-close { top: 10px; right: 15px; } }
 
 @media (max-width: 600px) { .hardware-grid { grid-template-columns: repeat(2, 1fr); } .assembly-grid { grid-template-columns: 1fr; } }
+
+
+/* Language switcher */
+header { position: relative; }
+.site-lang-switch {
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: inline-flex;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--bg);
+}
+.site-lang-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.site-lang-btn.active {
+    background: var(--accent);
+    color: #000;
+}
+@media (max-width: 600px) {
+    .site-lang-switch { position: static; margin-bottom: 12px; }
+}

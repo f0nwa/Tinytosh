@@ -1,3 +1,5 @@
+import { applyUiLanguage, getSavedUiLanguage, t } from "./i18n.js";
+
 const { invoke } = window.__TAURI__.core;
 
 // Constants
@@ -220,7 +222,7 @@ const allCurrencies = [
 
 const CONFIG_FIELD_MAP = {
   sda_pin: ['hardware','sda_pin'], scl_pin: ['hardware','scl_pin'], button_pin: ['hardware','button_pin'], button_type: ['hardware','button_type'],
-  refresh_min: ['general','refresh_min'], time_format: ['general','time_format'], auto_detect: ['general','auto_detect'],
+  refresh_min: ['general','refresh_min'], time_format: ['general','time_format'], auto_detect: ['general','auto_detect'], ui_lang: ['general','ui_lang'], display_lang: ['general','display_lang'],
   latitude: ['general','latitude'], longitude: ['general','longitude'], country: ['general','country'], country_code: ['general','country_code'],
   city: ['general','city'], timezone: ['general','timezone'], date_display: ['general','date_display'],
   theme_bg: ['theme','bg'], theme_card: ['theme','card'], theme_accent: ['theme','accent'], theme_text: ['theme','text'],
@@ -860,6 +862,9 @@ async function fetchDeviceData() {
             updatePinSelects();
 
             setVal('refresh_min', c.general.refresh_min);
+            setVal('ui_lang', c.general.ui_lang || 'en');
+            setVal('display_lang', c.general.display_lang || 'en');
+            applyUiLanguage(c.general.ui_lang || 'en');
             setCb('autoCycle', c.screens.auto_cycle);
             setVal('screen_int', c.screens.interval_sec);
             setRadio('time_format', c.general.time_format);
@@ -1021,14 +1026,14 @@ async function fetchDeviceData() {
         const tempUnit = (d.config && d.config.weather) ? d.config.weather.temp_unit : 'C';
         const weatherFieldMap = { feels: 'apparent_temperature', humidity: 'humidity', wind: 'wind_speed', precipitation: 'precipitation_probability', pressure: 'pressure', visibility: 'visibility' };
         const weatherTileMap = { feels: 'value-feels', humidity: 'value-hum', wind: 'value-wind', precipitation: 'value-precipitation', pressure: 'value-pressure', visibility: 'value-visibility' };
-        const weatherUnitMap = { feels: ' °'+tempUnit, humidity: '%', wind: ' km/h', precipitation: '%', pressure: ' hPa', visibility: ' km' };
+        const weatherUnitMap = { feels: ' °'+tempUnit, humidity: '%', wind: t(' km/h'), precipitation: '%', pressure: t(' hPa'), visibility: t(' km') };
         if (st.weather && st.weather.temp !== undefined && st.weather.temp !== 'nan') {
             let nd = document.getElementById('weather-no-data'); if(nd) nd.style.display = 'none';
             let gr = document.getElementById('weather-grid'); if(gr) gr.classList.remove('hidden');
 
             set('value-temp', st.weather.temp + ' °' + tempUnit);
             Object.keys(weatherFieldMap).forEach(k => { const raw = st.weather[weatherFieldMap[k]]; if (raw !== undefined && raw !== 'nan') set(weatherTileMap[k], raw + weatherUnitMap[k]); });
-            set('weather-upd', 'Last Update: ' + st.weather.update_time);
+            set('weather-upd', t('Last Update: ' + st.weather.update_time));
         } else {
             let nd = document.getElementById('weather-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('weather-grid'); if(gr) gr.classList.add('hidden');
@@ -1040,9 +1045,9 @@ async function fetchDeviceData() {
             let gr = document.getElementById('aqi-grid'); if(gr) gr.classList.remove('hidden');
 
             set('value-aqi', st.aqi.index);
-            const aqiLabel = document.querySelector('#value-aqi + .tile-label'); if(aqiLabel) aqiLabel.innerText = st.aqi.status + ' Index';
+            const aqiLabel = document.querySelector('#value-aqi + .tile-label'); if(aqiLabel) aqiLabel.innerText = t(st.aqi.status) + ' ' + t('Index');
             Object.keys(aqiUnitMap).forEach(k => { const raw = st.aqi[k]; if (raw !== undefined && raw !== 'nan') set('value-'+k, raw + aqiUnitMap[k], true); });
-            set('aqi-upd', 'Last Update: ' + (st.weather ? st.weather.update_time : ''));
+            set('aqi-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
             let nd = document.getElementById('aqi-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('aqi-grid'); if(gr) gr.classList.add('hidden');
@@ -1065,7 +1070,7 @@ async function fetchDeviceData() {
             let nd = document.getElementById('moon-no-data'); if(nd) nd.style.display = 'none';
             let gr = document.getElementById('moon-grid'); if(gr) gr.classList.remove('hidden');
 
-            set('val-moon-phase', st.moon.phase);
+            set('val-moon-phase', t(st.moon.phase));
             set('val-moon-illum', st.moon.illum + '%');
             set('val-moon-rise', st.moon.rise);
             set('val-moon-set', st.moon.set);
@@ -1096,15 +1101,15 @@ async function fetchDeviceData() {
             if (st.population.world_live !== undefined) {
                 set('val-pop-wld', formatNum(st.population.world_live));
                 set('val-pop-wld-gr', (parseFloat(st.population.world_growth) > 0 ? '+' : '') + st.population.world_growth + '%');
-                set('lbl-pop-wld', 'World Population');
+                set('lbl-pop-wld', t('World Population'));
             }
             if (st.population.country_live !== undefined) {
                 set('val-pop-ctr', formatNum(st.population.country_live));
                 set('val-pop-ctr-gr', (parseFloat(st.population.country_growth) > 0 ? '+' : '') + st.population.country_growth + '%');
 
                 const cCode = (d.config && d.config.general.country_code) ? d.config.general.country_code.toUpperCase() : 'CTR';
-                set('lbl-pop-ctr', cCode + ' Population');
-                set('lbl-pop-ctr-gr', cCode + ' Growth');
+                set('lbl-pop-ctr', cCode + ' ' + t('Population'));
+                set('lbl-pop-ctr-gr', cCode + ' ' + t('Growth'));
             }
         } else {
             let nd = document.getElementById('pop-no-data'); if(nd) nd.style.display = 'block';
@@ -1120,7 +1125,7 @@ async function fetchDeviceData() {
                 pStr += s.symbol + ": $" + s.price + "<br>";
                 cStr += (parseFloat(s.change) >= 0 ? "+" : "") + s.change + "%<br>";
             });
-            set('stock-price', pStr, true); set('stock-change', cStr, true); set('stock-upd', 'Last Update: ' + (st.weather ? st.weather.update_time : ''));
+            set('stock-price', pStr, true); set('stock-change', cStr, true); set('stock-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
             let nd = document.getElementById('stock-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('stock-grid'); if(gr) gr.classList.add('hidden');
@@ -1134,7 +1139,7 @@ async function fetchDeviceData() {
                 pStr += s.symbol + ": $" + s.price + "<br>";
                 cStr += (parseFloat(s.change) >= 0 ? "+" : "") + s.change + "%<br>";
             });
-            set('crypto-price', pStr, true); set('crypto-change', cStr, true); set('crypto-upd', 'Last Update: ' + (st.weather ? st.weather.update_time : ''));
+            set('crypto-price', pStr, true); set('crypto-change', cStr, true); set('crypto-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
             let nd = document.getElementById('crypto-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('crypto-grid'); if(gr) gr.classList.add('hidden');
@@ -1148,7 +1153,7 @@ async function fetchDeviceData() {
                 bStr += s.base_text + "<br>";
                 tStr += s.target_text + "<br>";
             });
-            set('currency-base-val', bStr, true); set('currency-target-val', tStr, true); set('currency-upd', 'Last Update: ' + (st.weather ? st.weather.update_time : ''));
+            set('currency-base-val', bStr, true); set('currency-target-val', tStr, true); set('currency-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
             let nd = document.getElementById('currency-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('currency-grid'); if(gr) gr.classList.add('hidden');
@@ -1161,7 +1166,7 @@ async function fetchDeviceData() {
             set('remote-pc-cpu', Math.round(parseFloat(st.pc.cpu)) + '%');
             let netDown = parseFloat(st.pc.net);
             let netVal = netDown >= 1024 ? (netDown / 1024).toFixed(1) : Math.round(netDown);
-            let netUnit = netDown >= 1024 ? "MB/s" : "KB/s";
+            let netUnit = netDown >= 1024 ? t("MB/s") : t("KB/s");
             set('remote-pc-net', netVal + " " + netUnit);
             set('remote-pc-ram', Math.round(parseFloat(st.pc.ram)) + '%');
             set('remote-pc-disk', Math.round(parseFloat(st.pc.disk)) + '%');
@@ -1176,10 +1181,10 @@ async function fetchDeviceData() {
 
             let status = st.media.status || "stopped";
             let capitalizedStatus = status.charAt(0).toUpperCase() + status.slice(1);
-            set('settings-media-status', capitalizedStatus);
+            set('settings-media-status', t(capitalizedStatus));
             set('settings-media-name', st.media.name);
             set('settings-media-author', st.media.author);
-            set('settings-media-album', st.media.album || 'Unknown');
+            set('settings-media-album', st.media.album || t('Unknown'));
         } else {
             let nd = document.getElementById('media-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('media-grid'); if(gr) gr.classList.add('hidden');
@@ -1189,10 +1194,10 @@ async function fetchDeviceData() {
             let nd = document.getElementById('bambu-no-data'); if(nd) nd.style.display = 'none';
             let gr = document.getElementById('bambu-grid'); if(gr) gr.classList.remove('hidden');
 
-            set('bambu-status', st.printer.status);
-            set('bambu-prog', st.printer.progress + '% | ' + st.printer.time + 'm<br><span style="font-size:0.9rem">Layer: ' + st.printer.layer + '/' + st.printer.total_layers + '</span>', true);
-            set('bambu-temps', 'Nozzle: ' + parseFloat(st.printer.nozzle).toFixed(1) + '/' + parseFloat(st.printer.nozzle_target).toFixed(1) + '<br>Bed: ' + parseFloat(st.printer.bed).toFixed(1) + '/' + parseFloat(st.printer.bed_target).toFixed(1), true);
-            set('bambu-fans', 'Part: ' + st.printer.fan_part + ' | Aux: ' + st.printer.fan_aux);
+            set('bambu-status', t(st.printer.status));
+            set('bambu-prog', st.printer.progress + '% | ' + st.printer.time + t('m') + '<br><span style="font-size:0.9rem">' + t('Layer:') + ' ' + st.printer.layer + '/' + st.printer.total_layers + '</span>', true);
+            set('bambu-temps', t('Nozzle:') + ' ' + parseFloat(st.printer.nozzle).toFixed(1) + '/' + parseFloat(st.printer.nozzle_target).toFixed(1) + '<br>' + t('Bed:') + ' ' + parseFloat(st.printer.bed).toFixed(1) + '/' + parseFloat(st.printer.bed_target).toFixed(1), true);
+            set('bambu-fans', t('Part:') + ' ' + st.printer.fan_part + ' | ' + t('Aux:') + ' ' + st.printer.fan_aux);
         } else {
             let nd = document.getElementById('bambu-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('bambu-grid'); if(gr) gr.classList.add('hidden');
@@ -1438,7 +1443,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
             await invoke("save_device_settings", { jsonPayload: jsonPayload });
             
-            saveBtn.innerText = "✅ Saved Successfully!";
+            saveBtn.innerText = t("✅ Saved Successfully!");
             saveBtn.style.backgroundColor = COLOR_SUCCESS;
             formDirty = false;
             setTimeout(fetchDeviceData, POST_SAVE_SYNC_DELAY_MS);
@@ -1446,15 +1451,32 @@ window.addEventListener("DOMContentLoaded", () => {
         } catch (err) {
             console.error("Save Error:", err);
             alert("Backend Error: " + err); 
-            saveBtn.innerText = "❌ Failed to Save";
+            saveBtn.innerText = t("❌ Failed to Save");
             saveBtn.style.backgroundColor = COLOR_ERROR;
         }
 
         setTimeout(() => {
-            saveBtn.innerText = "💾 Save & Apply All Settings";
+            saveBtn.innerText = t("💾 Save & Apply All Settings");
             saveBtn.style.backgroundColor = "var(--primary-main)";
             saveBtn.style.opacity = "1";
             saveBtn.disabled = false;
         }, BUTTON_RESET_DELAY_MS);
     });
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const lang = btn.dataset.lang;
+            applyUiLanguage(lang);
+            if (isConnected) {
+                invoke("save_device_settings", { jsonPayload: JSON.stringify({ general: { ui_lang: lang } }) }).catch(() => {});
+            }
+        });
+    });
+
+    const uiLangSel = document.getElementById("ui_lang");
+    if (uiLangSel) {
+        uiLangSel.addEventListener("change", () => applyUiLanguage(uiLangSel.value));
+    }
+
+    applyUiLanguage(getSavedUiLanguage());
 });

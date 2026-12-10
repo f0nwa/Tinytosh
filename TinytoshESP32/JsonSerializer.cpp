@@ -26,6 +26,8 @@ void JsonSerializer::populateConfigDoc(const Config& config, JsonObject configOb
     general["city"] = config.city;
     general["timezone"] = config.timezone;
     general["date_display"] = config.date_display ? 1 : 0;
+    general["ui_lang"] = (config.ui_lang == "ru") ? "ru" : "en";
+    general["display_lang"] = (config.display_lang == "ru") ? "ru" : "en";
 
     JsonObject theme = configObj.createNestedObject("theme");
     theme["bg"] = config.theme_bg;
@@ -163,7 +165,7 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
 
     JsonObject general = status.createNestedObject("general");
     general["time"] = TimeService::getCurrentTimeShort(state.config.time_format);
-    general["date"] = TimeService::getFullDate();
+    general["date"] = TimeService::getFullDate(state.config.ui_lang);
 
     JsonObject calendar = status.createNestedObject("calendar");
     calendar["count"] = state.calendar.count;
@@ -354,6 +356,14 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
         if (g.containsKey("city")) config.city = g["city"].as<String>();
         if (g.containsKey("timezone")) config.timezone = g["timezone"].as<String>();
         if (g.containsKey("date_display")) config.date_display = g["date_display"] == 1;
+        if (g.containsKey("ui_lang")) {
+            String lang = g["ui_lang"].as<String>();
+            config.ui_lang = (lang == "ru") ? "ru" : "en";
+        }
+        if (g.containsKey("display_lang")) {
+            String lang = g["display_lang"].as<String>();
+            config.display_lang = (lang == "ru") ? "ru" : "en";
+        }
         if (g.containsKey("country_code")) {
             config.country_code = g["country_code"].as<String>();
             for (auto c : allCountries) {

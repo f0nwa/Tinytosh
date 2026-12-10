@@ -48,6 +48,7 @@ void CalendarService::fetchHolidays(const String& countryCode, CalendarData& dat
                 
                 data.items[data.count].date = v["date"].as<String>();
                 data.items[data.count].name = v["name"].as<String>();
+                data.items[data.count].local_name = v["localName"] | "";
                 data.count++;
             }
             

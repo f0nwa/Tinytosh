@@ -9,6 +9,7 @@
 #include "CurrencyService.h"
 #include "DataSyncService.h"
 #include "DaylightService.h"
+#include "DisplayI18n.h"
 #include "DisplayService.h"
 #include "FlightService.h"
 #include "HardwareService.h"
@@ -101,14 +102,15 @@ void handleDoubleClick() {
 
 void handleLongPress() {
   appState.config.screen_auto_cycle = !appState.config.screen_auto_cycle;
+  bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
 
   if (appState.config.screen_auto_cycle) {
     Serial.println("🔄 Auto Cycle: ENABLED");
-    displayService.drawInfoScreen(icon_unlock, "Auto Cycle On");
+    displayService.drawInfoScreen(icon_unlock, DisplayI18n::text(DisplayI18n::TextKey::AutoCycleOn, ru));
     displayService.display.display();
   } else {
     Serial.println("🔒 Auto Cycle: DISABLED (Screen Locked)");
-    displayService.drawInfoScreen(icon_lock, "Auto Cycle Off");
+    displayService.drawInfoScreen(icon_lock, DisplayI18n::text(DisplayI18n::TextKey::AutoCycleOff, ru));
     displayService.display.display();
   }
   
@@ -141,9 +143,11 @@ void setup() {
   hardwareService.begin(appState.config);
 
   displayService.begin(appState.config.sda_pin, appState.config.scl_pin);
+  displayService.setDisplayLanguage(appState.config.display_lang);
   delay(3000);
 
-  displayService.showOLEDStatus({"\n", "\n", "Starting...", "\n", "\n", "Config Loaded!"}, true);
+  bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
+  displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Starting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::ConfigLoaded, ru)}, true);
   bambuService.begin(&appState.config, &appState.bambu);
 
   WiFiManager wm;
@@ -151,10 +155,11 @@ void setup() {
   wm.setConnectRetries(3);
 
   wm.setAPCallback([](WiFiManager* m) {
-    displayService.showOLEDStatus({"\n", "WiFi not connected", "\n", "Connect to WiFi:", AP_SSID, "\n", "Password:", AP_PASS}, true);
+    bool ruAp = DisplayI18n::isRussian(appState.config.display_lang.c_str());
+    displayService.showOLEDStatus({"\n", DisplayI18n::text(DisplayI18n::TextKey::WifiNotConnected, ruAp), "\n", DisplayI18n::text(DisplayI18n::TextKey::ConnectToWifi, ruAp), AP_SSID, "\n", DisplayI18n::text(DisplayI18n::TextKey::Password, ruAp), AP_PASS}, true);
   });
 
-  displayService.showOLEDStatus({"\n", "\n", "Connecting...", "\n", "\n", "Searching WiFi..."}, true);
+  displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Connecting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::SearchingWifi, ru)}, true);
 
   if (wm.autoConnect(AP_SSID, AP_PASS)) {
     String ipAddress = WiFi.localIP().toString();
@@ -170,12 +175,12 @@ void setup() {
     appState.config.device_id = uniqueName;
     appState.config.ip_address = ipAddress;
     displayService.showOLEDStatus({
-        "Connected to WiFi!", 
+        DisplayI18n::text(DisplayI18n::TextKey::ConnectedToWifi, ru), 
         "", 
         "IP: " + ipAddress, 
-        "Name: " + uniqueName, 
+        String(DisplayI18n::text(DisplayI18n::TextKey::NamePrefix, ru)) + uniqueName, 
         "", 
-        "Loading..."
+        DisplayI18n::text(DisplayI18n::TextKey::Loading, ru)
     }, true);
 
     delay(3000); 
@@ -185,7 +190,7 @@ void setup() {
 
   } else {
     Serial.println("Failed to connect and timed out. Staying in AP Mode.");
-    displayService.showOLEDStatus({"\n", "Connect Failed!", "\n", "Use Web Panel to set WiFi."}, true);
+    displayService.showOLEDStatus({"\n", DisplayI18n::text(DisplayI18n::TextKey::ConnectFailed, ru), "\n", DisplayI18n::text(DisplayI18n::TextKey::UseWebPanelWifi, ru)}, true);
   }
 
   // 5. Initialize Web Server

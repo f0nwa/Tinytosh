@@ -12,7 +12,7 @@ public:
     bool fetchLocationData(Config& config);
     static String getCurrentTimeShort(String format);
     static String getCurrentTime(String format);
-    static String getFullDate();
+    static String getFullDate(const String& lang = "en");
     static String formatMinsFromMidnight(int mins, String format, bool show_ampm = true);
     static String formatDurationMins(int mins);
     static int parseTimeToMinsFromMidnight(String apiTime, String format = "12");
@@ -21,7 +21,9 @@ public:
     static int getActiveNightAction(const Config& config);
 
 private:
-    static constexpr const char* LOCATION_API_URL = "http://ip-api.com/json/";
+    // Location is fetched before NTP on boot. Keep the existing HTTP transport
+    // so the first lookup does not depend on a clock needed to validate TLS.
+    static constexpr const char* LOCATION_API_URL = "http://ipwho.is/";
     static constexpr const char* NTP_SERVER = "pool.ntp.org";
     const long  gmtOffset_sec = 0;
     const int   daylightOffset_sec = 0;

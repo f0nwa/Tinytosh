@@ -181,3 +181,40 @@ legend { font-family: var(--font-tech); color: var(--primary-main); font-weight:
   .dashboard-grid { grid-template-columns: 1fr; }
   #time-display { font-size: 3.5rem; }
 }
+
+.header-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lang-switch {
+  position: absolute;
+  right: 0;
+  top: 6px;
+  display: inline-flex;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--surface-main);
+}
+
+.lang-btn {
+  width: auto !important;
+  margin: 0 !important;
+  padding: 6px 10px !important;
+  font-size: 0.75rem !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: var(--text-muted) !important;
+  box-shadow: none !important;
+  cursor: pointer;
+  font-family: var(--font-tech);
+}
+
+.lang-btn.active {
+  background: var(--primary-main) !important;
+  color: var(--text-on-primary) !important;
+}

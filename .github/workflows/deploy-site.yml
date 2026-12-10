@@ -23,13 +23,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            TinytoshESP32/.pio
+          key: ${{ runner.os }}-pio-${{ hashFiles('TinytoshESP32/platformio.ini') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build EN and RU factory firmware
+        run: |
+          pio run -d TinytoshESP32 -e esp32-c3-supermini
+          pio run -d TinytoshESP32 -e esp32-c3-supermini-ru
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.factory.bin Tinytosh.bin
+          cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.factory.bin Tinytosh-ru.bin
+
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.' 
+          path: '.'
 
       - name: Deploy to GitHub Pages
         id: deployment

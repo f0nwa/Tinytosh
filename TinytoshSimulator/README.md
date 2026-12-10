@@ -1,3 +1,5 @@
+🌐 Language: **English** | [Русский](README.ru.md)
+
 # 🕹️ Tinytosh Simulator
 
 ![Tinytosh Simulator](../img/simulator.png)

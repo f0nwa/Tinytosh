@@ -15,6 +15,8 @@ public:
     void setAppState(AppState* appState);
     
     void handleRoot();
+    void handleI18nScript();
+    void handleLang();
     void handleSave();
     void handleUpdate();
     void handlePcStats();

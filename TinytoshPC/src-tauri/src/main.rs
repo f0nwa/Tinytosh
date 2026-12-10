@@ -279,6 +279,18 @@ fn show_window_safely(app_handle: &tauri::AppHandle, window: tauri::WebviewWindo
     let _ = window.set_focus();
 }
 
+struct TrayMenuItems {
+    show: MenuItem<tauri::Wry>,
+    quit: MenuItem<tauri::Wry>,
+}
+
+#[tauri::command]
+fn set_tray_language(lang: String, tray_items: tauri::State<TrayMenuItems>) {
+    let is_ru = lang == "ru";
+    let _ = tray_items.show.set_text(if is_ru { "Показать" } else { "Show" });
+    let _ = tray_items.quit.set_text(if is_ru { "Выход" } else { "Quit" });
+}
+
 fn main() {
     let app_state = AppState {
         stats: Mutex::new("{}".to_string()),
@@ -312,7 +324,7 @@ fn main() {
         .manage(app_state) 
         .invoke_handler(tauri::generate_handler![
             get_stats, get_ports, toggle_connection, set_autostart, check_autostart,
-            fetch_device_data, save_device_settings, get_logs, toggle_logging
+            fetch_device_data, save_device_settings, get_logs, toggle_logging, set_tray_language
         ])
         .setup(move |app| {
             let args: Vec<String> = env::args().collect();
@@ -328,6 +340,10 @@ fn main() {
             let quit_i = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let show_i = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            app.manage(TrayMenuItems {
+                show: show_i,
+                quit: quit_i,
+            });
             let icon = app.default_window_icon().unwrap().clone();
             
             let _tray = TrayIconBuilder::new().icon(icon).menu(&menu)

@@ -1,3 +1,5 @@
+🌐 Language: **English** | [Русский](README.ru.md)
+
 # 🖥️ Tinytosh PC Bridge
 
 This is the official desktop companion application for the **[Tinytosh](https://github.com/VladimirGitsarev/Tinytosh)** smart display project. Built with Rust and Tauri, it is incredibly lightweight, fast, and cross-platform (Windows, macOS, Linux).

@@ -11,7 +11,13 @@
   <body>
     <div class="container">
       
-      <div class="app-header">Tinytosh PC</div>
+      <div class="header-bar">
+        <div class="app-header">Tinytosh PC</div>
+        <div class="lang-switch">
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="ru">RU</button>
+        </div>
+      </div>
 
       <div class="panel header-panel">
         <div id="time-display">--:--</div>
@@ -116,6 +122,27 @@
 
           <div class="panel">
             <h3 class="panel-title">Global Settings</h3>
+
+            <label class="mt-0">Language:</label>
+            <p class="help-text mt-0">Interface language changes the Web Panel and TinytoshPC; OLED language changes text on the screen.</p>
+            <div class="dashboard-grid mt-0">
+              <div>
+                <label class="mt-0">Interface Language:</label>
+                <select name="ui_lang" id="ui_lang">
+                  <option value="en">English</option>
+                  <option value="ru">Русский</option>
+                </select>
+              </div>
+              <div>
+                <label class="mt-0">OLED Display Language:</label>
+                <select name="display_lang" id="display_lang">
+                  <option value="en">English</option>
+                  <option value="ru">Русский</option>
+                </select>
+              </div>
+            </div>
+
+            <hr>
 
             <label class="mt-0">Color Theme:</label>
             <p class="help-text mt-0">Customize the 4 base colors to recolor the entire app interface.</p>

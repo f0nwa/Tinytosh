@@ -1,9 +1,88 @@
-.DS_Store
-Thumbs.db
+# Deny files by default; traverse directories to find allowed project files.
+*
+!*/
+
+# Repository metadata and web installer.
+!/.gitignore
+!/LICENSE
+!/README.md
+!/README.ru.md
+!/index.html
+!/manifest.json
+!/manifest-ru.json
+!/i18n.js
+!/script.js
+!/style.css
+!/Tinytosh.bin
+!/Tinytosh-ru.bin
+!/.github/workflows/*.yml
+!/.github/workflows/*.yaml
+
+# Firmware sources and shared editor recommendations.
+!/TinytoshESP32/.gitignore
+!/TinytoshESP32/.vscode/extensions.json
+!/TinytoshESP32/platformio.ini
+!/TinytoshESP32/*.cpp
+!/TinytoshESP32/*.h
+!/TinytoshESP32/*.ino
+!/tests/*.cpp
+
+# Desktop frontend.
+!/TinytoshPC/.gitignore
+!/TinytoshPC/.vscode/extensions.json
+!/TinytoshPC/README.md
+!/TinytoshPC/README.ru.md
+!/TinytoshPC/package.json
+!/TinytoshPC/package-lock.json
+!/TinytoshPC/tinytosh.png
+!/TinytoshPC/src/**/*.html
+!/TinytoshPC/src/**/*.js
+!/TinytoshPC/src/**/*.css
+!/TinytoshPC/src/assets/**/*.svg
+
+# Tauri backend, capabilities, and application icons.
+!/TinytoshPC/src-tauri/.gitignore
+!/TinytoshPC/src-tauri/Cargo.toml
+!/TinytoshPC/src-tauri/Cargo.lock
+!/TinytoshPC/src-tauri/Info.plist
+!/TinytoshPC/src-tauri/build.rs
+!/TinytoshPC/src-tauri/tauri.conf.json
+!/TinytoshPC/src-tauri/src/**/*.rs
+!/TinytoshPC/src-tauri/capabilities/*.json
+!/TinytoshPC/src-tauri/icons/**/*.png
+!/TinytoshPC/src-tauri/icons/**/*.ico
+!/TinytoshPC/src-tauri/icons/**/*.icns
+!/TinytoshPC/src-tauri/icons/**/*.xml
+
+# Browser simulator.
+!/TinytoshSimulator/.gitignore
+!/TinytoshSimulator/.vscode/extensions.json
+!/TinytoshSimulator/README.md
+!/TinytoshSimulator/README.ru.md
+!/TinytoshSimulator/diagram.json
+!/TinytoshSimulator/libraries.txt
+!/TinytoshSimulator/platformio.ini
+!/TinytoshSimulator/wokwi.toml
+!/TinytoshSimulator/*.h
+!/TinytoshSimulator/*.ino
+
+# Documentation images.
+!/img/*.jpg
+!/img/*.png
+!/img/*.gif
+
+# Never traverse generated dependencies, build output, or local agent settings.
 node_modules/
 dist/
-src-tauri/target/
-TinytoshESP32/build/
-TinytoshSimulator/.pio/
-*.bin
-!Tinytosh.bin
+dist-ssr/
+target/
+.pio/
+/TinytoshESP32/build/
+.agents/
+.codex/
+.claude/
+.cursor/
+.gemini/
+AGENTS.md
+CLAUDE.md
+GEMINI.md

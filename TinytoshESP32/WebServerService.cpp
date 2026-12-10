@@ -3,11 +3,13 @@
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
 
+#include "ConfigManager.h"
 #include "IssService.h"
 #include "JsonSerializer.h"
 #include "PcMonitorService.h"
 #include "TimeService.h"
 #include "WeatherService.h"
+#include "WebI18n.h"
 #include "zones.h"
 
 WebServerService::WebServerService(int port, ConfigSaveCallback callback) : 
@@ -19,6 +21,8 @@ void WebServerService::setAppState(AppState* appState) {
 
 void WebServerService::begin() {
   server.on("/", HTTP_GET, [this](){ this->handleRoot(); }); 
+  server.on("/i18n.js", HTTP_GET, [this](){ this->handleI18nScript(); });
+  server.on("/lang", HTTP_POST, [this](){ this->handleLang(); });
   server.on("/save", HTTP_POST, [this](){ this->handleSave(); });
   server.on("/update", HTTP_GET, [this](){ this->handleUpdate(); }); 
   server.on("/pc-stats", HTTP_POST, [this](){ this->handlePcStats(); });
@@ -131,10 +135,11 @@ void WebServerService::handleRoot() {
   add(".update-footer { text-align: center; font-size: 0.8rem; color: var(--text-muted); margin-top: 20px; font-family: var(--font-tech); }");
 
   add(".multi-row { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 12px; } .multi-row .input-wrapper { flex: 1; min-width: 0; } .multi-row .input-wrapper select { margin: 0; } .btn-remove { width: 45px !important; height: 45px !important; margin: 0 !important; padding: 0 !important; flex-shrink: 0; font-size: 1.5rem !important; display: flex; align-items: center; justify-content: center; background-color: var(--surface-active); color: var(--text-muted); border: 1px solid var(--border-subtle); box-shadow: none; font-family: var(--font-sans); font-weight: 400; } .btn-remove:hover { background-color: var(--primary-main); color: var(--text-on-primary); border-color: var(--primary-main); }");
-  add("@media (max-width: 400px) { .dashboard-grid { grid-template-columns: 1fr; } #time-display { font-size: 3.5rem; } }");
+  add(".header-bar { position: relative; display: flex; align-items: center; justify-content: center; } .lang-switch { position: absolute; right: 0; top: 6px; display: inline-flex; border: 1px solid var(--border-subtle); border-radius: 6px; overflow: hidden; background: var(--surface-main); } .lang-btn { width: auto !important; margin: 0 !important; padding: 6px 10px !important; font-size: 0.75rem !important; border: none !important; border-radius: 0 !important; background: transparent !important; color: var(--text-muted) !important; box-shadow: none !important; cursor: pointer; font-family: var(--font-tech); } .lang-btn.active { background: var(--primary-main) !important; color: var(--text-on-primary) !important; }");
+  add("@media (max-width: 400px) { .dashboard-grid { grid-template-columns: 1fr; } #time-display { font-size: 3.5rem; } .lang-switch { position: static; margin-bottom: 12px; } .header-bar { flex-direction: column; } }");
   add("</style></head><body><div class='container'>");
 
-  add("<div class='app-header'>Tinytosh</div>");
+  add("<div class='header-bar'><div class='app-header'>Tinytosh</div><div class='lang-switch'><button type='button' class='lang-btn' data-lang='en'>EN</button><button type='button' class='lang-btn' data-lang='ru'>RU</button></div></div>");
   add("<div class='panel header-panel'><div id='time-display'>" + TimeService::getCurrentTimeShort(config.time_format) + "</div>"); 
   add("<h2 id='location-info'>📍 --, -- (--)</h2>"); 
   add("<div id='greetings-text' class='greetings-text'></div>");
@@ -178,6 +183,12 @@ void WebServerService::handleRoot() {
   add("</div>");
 
   add("<div class='panel'><h3 class='panel-title'>Global Settings</h3>");
+  add("<label class='mt-0'>Language:</label>");
+  add("<p class='help-text mt-0'>Interface language changes the Web Panel and TinytoshPC; OLED language changes text on the screen.</p>");
+  add("<div class='dashboard-grid mt-0'>");
+  add("  <div><label class='mt-0'>Interface Language:</label><select name='ui_lang' id='ui_lang'><option value='en'" + String(config.ui_lang != "ru" ? " selected" : "") + ">English</option><option value='ru'" + String(config.ui_lang == "ru" ? " selected" : "") + ">Русский</option></select></div>");
+  add("  <div><label class='mt-0'>OLED Display Language:</label><select name='display_lang' id='display_lang'><option value='en'" + String(config.display_lang != "ru" ? " selected" : "") + ">English</option><option value='ru'" + String(config.display_lang == "ru" ? " selected" : "") + ">Русский</option></select></div>");
+  add("</div><hr>");
   add("<label class='mt-0'>Color Theme:</label>");
   add("<p class='help-text mt-0'>Customize the 4 base colors to recolor the entire app interface.</p>");
   add("<div class='dashboard-grid mt-0'>");
@@ -347,7 +358,7 @@ void WebServerService::handleRoot() {
               String holText = (state->calendar.count > 0) ? String(state->calendar.count) : "No holiday data";
               
               add("<div class='dashboard-grid'>");
-              add("<div class='tile'><div class='tile-icon'>📅</div><div class='tile-value date-val' id='preview-date'>" + TimeService::getFullDate() + "</div><div class='tile-label'>Current Date</div></div>");
+              add("<div class='tile'><div class='tile-icon'>📅</div><div class='tile-value date-val' id='preview-date'>" + TimeService::getFullDate(config.ui_lang) + "</div><div class='tile-label'>Current Date</div></div>");
               add("<div class='tile'><div class='tile-icon'>🎉</div><div class='tile-value' id='preview-hol' style='font-size:1.2rem'>" + holText + "</div><div class='tile-label'>Holidays Loaded</div></div>");
               add("</div>");
               
@@ -527,6 +538,7 @@ void WebServerService::handleRoot() {
             add("<div class='tile'><div class='tile-icon'>🌘</div><div class='tile-value' id='val-moon-set'>" + TimeService::formatMinsFromMidnight(moon.set_mins, config.time_format) + "</div><div class='tile-label'>Moonset</div></div>");
             add("</div></div>");
             add("<label class='checkbox-label'><input type='checkbox' name='moon_min' value='1' " + String(config.moon_minimal ? "checked" : "") + "> Minimalistic Mode (Moon phase only)</label>");
+            add("<p class='help-text'>Sun data by <a href='https://sunrise-sunset.org/' target='_blank' rel='noopener noreferrer' style='color:var(--text-main)'>Sunrise-Sunset.org</a></p>");
             add("</div></div>");
             break;
           }
@@ -649,7 +661,7 @@ void WebServerService::handleRoot() {
             String ctrStr = config.country_code != "" ? config.country_code : "CTR";
             ctrStr.toUpperCase();
             add("<div class='tile pop-ctr-tile'><div class='tile-icon'>📍</div><div class='tile-value' id='val-pop-ctr' style='font-size:1.4rem'>--</div><div class='tile-label' id='lbl-pop-ctr'>" + ctrStr + " Population</div></div>");
-            add("<div class='tile pop-ctr-tile'><div class='tile-icon'>📈</div><div class='tile-value' id='val-pop-ctr-gr' style='font-size:1.4rem'>--</div><div class='tile-label'>" + ctrStr + " Growth</div></div>");
+            add("<div class='tile pop-ctr-tile'><div class='tile-icon'>📈</div><div class='tile-value' id='val-pop-ctr-gr' style='font-size:1.4rem'>--</div><div class='tile-label' id='lbl-pop-ctr-gr'>" + ctrStr + " Growth</div></div>");
             add("</div></div>");
             
             add("<label class='checkbox-label'><input type='checkbox' id='popWldChk' name='pop_show_world' value='1' " + String(config.pop_show_world ? "checked" : "") + "> Track World Population</label>");
@@ -808,7 +820,7 @@ void WebServerService::handleRoot() {
   add("</div>");
   add("<button type='submit'>💾 Save & Apply All Settings</button></form>");
   
-  add("<script>");
+  add("<script src='/i18n.js?v=2'></script><script>");
   add("let formDirty = false;");
 
   add("function updateVisibility(){");
@@ -875,11 +887,11 @@ void WebServerService::handleRoot() {
 
   add("window.addStockRow = function(val = null) { const container = document.getElementById('stock-list-container'); if (!container || container.children.length >= 5) return; const div = document.createElement('div'); div.className = 'multi-row'; let opts = ''; ");
   for(auto s : topStocks) { add("opts += `<option value='" + String(s.ticker) + "'>" + String(s.name) + " - " + String(s.ticker) + "</option>`;"); }
-  add("div.innerHTML = `<div class='input-wrapper'><label class='mt-0'>Track Stock:</label><select name='stock_symbols[]'>${opts}</select></div><button type='button' class='btn-remove' onclick=\"removeRow(this, 'stock-list-container')\">-</button>`; container.appendChild(div); if (val) div.querySelector('select').value = val; formDirty = true; updateRowControls('stock-list-container', 5); };");
+  add("div.innerHTML = `<div class='input-wrapper'><label class='mt-0'>Track Stock:</label><select name='stock_symbols[]'>${opts}</select></div><button type='button' class='btn-remove' onclick=\"removeRow(this, 'stock-list-container')\">-</button>`; container.appendChild(div); if (val) div.querySelector('select').value = val; formDirty = true; updateRowControls('stock-list-container', 5); if (window.applyUiLanguage) window.applyUiLanguage(window.currentUiLang); };");
 
   add("window.addCryptoRow = function(val = null) { const container = document.getElementById('crypto-list-container'); if (!container || container.children.length >= 5) return; const div = document.createElement('div'); div.className = 'multi-row'; let opts = ''; ");
   for(auto c : topCoins) { add("opts += `<option value='" + String(c.id) + "'>" + String(c.sym) + "</option>`;"); }
-  add("div.innerHTML = `<div class='input-wrapper'><label class='mt-0'>Track Crypto:</label><select name='crypto_ids[]'>${opts}</select></div><button type='button' class='btn-remove' onclick=\"removeRow(this, 'crypto-list-container')\">-</button>`; container.appendChild(div); if (val) div.querySelector('select').value = val; formDirty = true; updateRowControls('crypto-list-container', 5); };");
+  add("div.innerHTML = `<div class='input-wrapper'><label class='mt-0'>Track Crypto:</label><select name='crypto_ids[]'>${opts}</select></div><button type='button' class='btn-remove' onclick=\"removeRow(this, 'crypto-list-container')\">-</button>`; container.appendChild(div); if (val) div.querySelector('select').value = val; formDirty = true; updateRowControls('crypto-list-container', 5); if (window.applyUiLanguage) window.applyUiLanguage(window.currentUiLang); };");
 
   add("window.addCurrencyRow = function(bVal = null, tVal = null, mVal = null) { const container = document.getElementById('currency-list-container'); if (!container || container.children.length >= 5) return; const div = document.createElement('div'); div.className = 'multi-row'; let cOpts = ''; ");
   for(auto c : allCurrencies) {
@@ -887,7 +899,7 @@ void WebServerService::handleRoot() {
     codeStr.toUpperCase();
     add("cOpts += `<option value='" + String(c.code) + "'>" + codeStr + "</option>`;");
   }
-  add("div.innerHTML = `<div class='input-wrapper'><label class='mt-0'>Base:</label><select name='currency_bases[]'>${cOpts}</select></div><div class='input-wrapper'><label class='mt-0'>Target:</label><select name='currency_targets[]'>${cOpts}</select></div><div class='input-wrapper'><label class='mt-0'>Mult:</label><select name='currency_multipliers[]'><option value='1'>1</option><option value='10'>10</option><option value='100'>100</option><option value='1000'>1000</option></select></div><button type='button' class='btn-remove' onclick=\"removeRow(this, 'currency-list-container')\">-</button>`; container.appendChild(div); if (bVal) div.querySelector(\"select[name='currency_bases[]']\").value = bVal; if (tVal) div.querySelector(\"select[name='currency_targets[]']\").value = tVal; if (mVal) div.querySelector(\"select[name='currency_multipliers[]']\").value = mVal; formDirty = true; updateRowControls('currency-list-container', 5); };");
+  add("div.innerHTML = `<div class='input-wrapper'><label class='mt-0'>Base:</label><select name='currency_bases[]'>${cOpts}</select></div><div class='input-wrapper'><label class='mt-0'>Target:</label><select name='currency_targets[]'>${cOpts}</select></div><div class='input-wrapper'><label class='mt-0'>Mult:</label><select name='currency_multipliers[]'><option value='1'>1</option><option value='10'>10</option><option value='100'>100</option><option value='1000'>1000</option></select></div><button type='button' class='btn-remove' onclick=\"removeRow(this, 'currency-list-container')\">-</button>`; container.appendChild(div); if (bVal) div.querySelector(\"select[name='currency_bases[]']\").value = bVal; if (tVal) div.querySelector(\"select[name='currency_targets[]']\").value = tVal; if (mVal) div.querySelector(\"select[name='currency_multipliers[]']\").value = mVal; formDirty = true; updateRowControls('currency-list-container', 5); if (window.applyUiLanguage) window.applyUiLanguage(window.currentUiLang); };");
 
   add("['autoDetect', 'nightMode', 'showTime', 'showCalendar', 'showWeather', 'showDaylight', 'showMoon', 'showIss', 'showFlight', 'showPopulation', 'showPc', 'showCrypto', 'showCurrency', 'showStock', 'showAQI', 'showMedia', 'showBambu', 'autoCycle', 'customWeatherSyncChk', 'customAqiSyncChk', 'customStockSyncChk', 'customCryptoSyncChk', 'customCurrencySyncChk', 'customIssSyncChk', 'customFlightSyncChk', 'flightModeRadar', 'flightModeClosest'].forEach(id => { var el=document.getElementById(id); if(el) el.addEventListener('change', updateVisibility); });");
   add("updateVisibility();");
@@ -1043,7 +1055,7 @@ void WebServerService::handleRoot() {
   
   add("const CONFIG_FIELD_MAP = {");
   add("  sda_pin: ['hardware','sda_pin'], scl_pin: ['hardware','scl_pin'], button_pin: ['hardware','button_pin'], button_type: ['hardware','button_type'],");
-  add("  refresh_min: ['general','refresh_min'], time_format: ['general','time_format'], auto_detect: ['general','auto_detect'],");
+  add("  refresh_min: ['general','refresh_min'], time_format: ['general','time_format'], auto_detect: ['general','auto_detect'], ui_lang: ['general','ui_lang'], display_lang: ['general','display_lang'],");
   add("  latitude: ['general','latitude'], longitude: ['general','longitude'], country: ['general','country'], country_code: ['general','country_code'],");
   add("  city: ['general','city'], timezone: ['general','timezone'], date_display: ['general','date_display'],");
   add("  theme_bg: ['theme','bg'], theme_card: ['theme','card'], theme_accent: ['theme','accent'], theme_text: ['theme','text'],");
@@ -1097,7 +1109,7 @@ void WebServerService::handleRoot() {
   add("  }");
 
   add("  const btn = document.querySelector('button[type=\"submit\"]');");
-  add("  btn.innerText = '⏳ Saving...';");
+  add("  btn.innerText = window.t('⏳ Saving...');");
   add("  btn.style.opacity = '0.7';");
   add("  btn.disabled = true;");
   
@@ -1107,19 +1119,19 @@ void WebServerService::handleRoot() {
   add("  fetch('/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(grouped) })");
   add("    .then(r => {");
   add("      if (r.ok) {");
-  add("        btn.innerText = '✅ Saved Successfully!';");
+  add("        btn.innerText = window.t('✅ Saved Successfully!');");
   add("        btn.style.backgroundColor = 'var(--text-main)';");
   add("        formDirty = false;");
   add("        setTimeout(updateData, 1000);");
   add("      } else { throw new Error('Backend Error'); }");
   add("    })");
   add("    .catch(e => {");
-  add("      btn.innerText = '❌ Failed to Save';");
+  add("      btn.innerText = window.t('❌ Failed to Save');");
   add("      btn.style.backgroundColor = 'var(--text-main)';");
   add("    })");
   add("    .finally(() => {");
   add("      setTimeout(() => {");
-  add("        btn.innerText = '💾 Save & Apply All Settings';");
+  add("        btn.innerText = window.t('💾 Save & Apply All Settings');");
   add("        btn.style.backgroundColor = 'var(--primary-main)';");
   add("        btn.style.opacity = '1';");
   add("        btn.disabled = false;");
@@ -1149,6 +1161,9 @@ void WebServerService::handleRoot() {
   add("    updatePinSelects();");
 
   add("    setVal('refresh_min', c.general.refresh_min);");
+  add("    setVal('ui_lang', c.general.ui_lang || 'en');");
+  add("    setVal('display_lang', c.general.display_lang || 'en');");
+  add("    if (window.applyUiLanguage) window.applyUiLanguage(c.general.ui_lang || 'en');");
   add("    setCb('autoCycle', c.screens.auto_cycle);");
   add("    setVal('screen_int', c.screens.interval_sec);");
   add("    setRadio('time_format', c.general.time_format);");
@@ -1280,18 +1295,20 @@ void WebServerService::handleRoot() {
   add("    const tempUnit = d.config ? d.config.weather.temp_unit : 'C';");
   add("    if (!set('value-temp', st.weather.temp + ' °' + tempUnit)) { location.reload(); return; }");
   add("    hide('weather-no-data', true); hide('weather-grid', false);");
-  add("    const weatherUnitMap = { feels: ' °'+tempUnit, humidity: '%', wind: ' km/h', precipitation: '%', pressure: ' hPa', visibility: ' km' };");
+  add("    const tr = (s) => window.t ? window.t(s) : s;");
+  add("    const weatherUnitMap = { feels: ' °'+tempUnit, humidity: '%', wind: tr(' km/h'), precipitation: '%', pressure: tr(' hPa'), visibility: tr(' km') };");
   add("    Object.keys(weatherFieldMap).forEach(k => { const raw = st.weather[weatherFieldMap[k]]; if (raw !== undefined && raw !== 'nan') set('value-'+k, raw + weatherUnitMap[k]); });");
-  add("    set('weather-upd', 'Last Update: ' + st.weather.update_time);");
+  add("    set('weather-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('weather-no-data', false); hide('weather-grid', true); }");
 
+  add("  const tr = (s) => window.t ? window.t(s) : s;");
   add("  const aqiUnitMap = { pm25: ' <small>µg</small>', pm10: ' <small>µg</small>', no2: ' <small>µg</small>', co: ' <small>µg</small>', co2: ' <small>ppm</small>', so2: ' <small>µg</small>', o3: ' <small>µg</small>', dust: ' <small>µg</small>', uv: '', ch4: ' <small>ppb</small>' };");
   add("  if (st.aqi && st.aqi.index !== undefined && st.aqi.index !== 'nan') {");
   add("    if (!set('value-aqi', st.aqi.index)) { location.reload(); return; }");
   add("    hide('aqi-no-data', true); hide('aqi-grid', false);");
-  add("    const aqiLabel = document.querySelector('#value-aqi + .tile-label'); if(aqiLabel) aqiLabel.innerText = st.aqi.status + ' Index';");
+  add("    const aqiLabel = document.querySelector('#value-aqi + .tile-label'); if(aqiLabel) aqiLabel.innerText = tr(st.aqi.status) + ' ' + tr('Index');");
   add("    Object.keys(aqiUnitMap).forEach(k => { const raw = st.aqi[k]; if (raw !== undefined && raw !== 'nan') set('value-'+k, raw + aqiUnitMap[k], true); });");
-  add("    set('aqi-upd', 'Last Update: ' + st.weather.update_time);");
+  add("    set('aqi-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('aqi-no-data', false); hide('aqi-grid', true); }");
 
   add("  if (st.daylight && st.daylight.sunrise !== undefined) {");
@@ -1299,12 +1316,12 @@ void WebServerService::handleRoot() {
   add("    set('val-sunrise', st.daylight.sunrise);");
   add("    set('val-sunset', st.daylight.sunset);");
   add("    set('val-noon', st.daylight.solar_noon);");
-  add("    set('val-length', st.daylight.day_length);");
+  add("    set('val-length', tr(st.daylight.day_length));");
   add("  } else { hide('daylight-no-data', false); hide('daylight-grid', true); }");
 
   add("  if (st.moon && st.moon.phase !== undefined) {");
   add("    hide('moon-no-data', true); hide('moon-grid', false);");
-  add("    set('val-moon-phase', st.moon.phase);");
+  add("    set('val-moon-phase', tr(st.moon.phase));");
   add("    set('val-moon-illum', st.moon.illum + '%');");
   add("    set('val-moon-rise', st.moon.rise);");
   add("    set('val-moon-set', st.moon.set);");
@@ -1313,9 +1330,9 @@ void WebServerService::handleRoot() {
   add("  if (st.iss && st.iss.over !== undefined) {");
   add("    hide('iss-no-data', true); hide('iss-grid', false);");
   add("    set('val-iss-over', st.iss.over || '--');");
-  add("    set('val-iss-alt', st.iss.altitude);");
-  add("    set('val-iss-speed', st.iss.velocity);");
-  add("    set('val-iss-dist', st.iss.distance);");
+  add("    set('val-iss-alt', tr(st.iss.altitude));");
+  add("    set('val-iss-speed', tr(st.iss.velocity));");
+  add("    set('val-iss-dist', tr(st.iss.distance));");
   add("  } else { hide('iss-no-data', false); hide('iss-grid', true); }");
 
   add("  if (st.population && (st.population.world_live !== undefined || st.population.country_live !== undefined)) {");
@@ -1324,39 +1341,39 @@ void WebServerService::handleRoot() {
   add("    if (st.population.world_live !== undefined) {");
   add("      set('val-pop-wld', formatNum(st.population.world_live));");
   add("      set('val-pop-wld-gr', (parseFloat(st.population.world_growth) > 0 ? '+' : '') + st.population.world_growth + '%');");
-  add("      set('lbl-pop-wld', 'World Population');");
+  add("      set('lbl-pop-wld', tr('World Population'));");
   add("    }");
   add("    if (st.population.country_live !== undefined) {");
   add("      set('val-pop-ctr', formatNum(st.population.country_live));");
   add("      set('val-pop-ctr-gr', (parseFloat(st.population.country_growth) > 0 ? '+' : '') + st.population.country_growth + '%');");
   add("      const cCode = (d.config && d.config.general.country_code) ? d.config.general.country_code.toUpperCase() : 'CTR';");
-  add("      set('lbl-pop-ctr', cCode + ' Population');");
-  add("      set('lbl-pop-ctr-gr', cCode + ' Growth');");
+  add("      set('lbl-pop-ctr', cCode + ' ' + tr('Population'));");
+  add("      set('lbl-pop-ctr-gr', cCode + ' ' + tr('Growth'));");
   add("    }");
   add("  } else { hide('pop-no-data', false); hide('pop-grid', true); }");
 
   add("  if (st.stocks && st.stocks.data && st.stocks.data.length > 0) {");
   add("    hide('stock-no-data', true); hide('stock-grid', false); let p='', c='';");
   add("    st.stocks.data.forEach(s => { p += s.symbol + ': $' + s.price + '<br>'; c += (parseFloat(s.change) >= 0 ? '+' : '') + s.change + '%<br>'; });");
-  add("    set('stock-price', p, true); set('stock-change', c, true); set('stock-upd', 'Last Update: ' + st.weather.update_time);");
+  add("    set('stock-price', p, true); set('stock-change', c, true); set('stock-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('stock-no-data', false); hide('stock-grid', true); }");
 
   add("  if (st.crypto && st.crypto.data && st.crypto.data.length > 0) {");
   add("    hide('crypto-no-data', true); hide('crypto-grid', false); let p='', c='';");
   add("    st.crypto.data.forEach(s => { p += s.symbol + ': $' + s.price + '<br>'; c += (parseFloat(s.change) >= 0 ? '+' : '') + s.change + '%<br>'; });");
-  add("    set('crypto-price', p, true); set('crypto-change', c, true); set('crypto-upd', 'Last Update: ' + st.weather.update_time);");
+  add("    set('crypto-price', p, true); set('crypto-change', c, true); set('crypto-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('crypto-no-data', false); hide('crypto-grid', true); }");
 
   add("  if (st.currency && st.currency.data && st.currency.data.length > 0) {");
   add("    hide('currency-no-data', true); hide('currency-grid', false); let b='', t='';");
   add("    st.currency.data.forEach(s => { b += s.base_text + '<br>'; t += s.target_text + '<br>'; });");
-  add("    set('currency-base-val', b, true); set('currency-target-val', t, true); set('currency-upd', 'Last Update: ' + st.weather.update_time);");
+  add("    set('currency-base-val', b, true); set('currency-target-val', t, true); set('currency-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('currency-no-data', false); hide('currency-grid', true); }");
 
   add("  if (st.pc && st.pc.cpu !== undefined && st.pc.cpu !== '0.00' && st.pc.cpu !== '0') {");
   add("    if (!set('pc-cpu', Math.round(parseFloat(st.pc.cpu)) + '%')) { location.reload(); return; }");
   add("    hide('pc-no-data', true); hide('pc-grid', false);");
-  add("    set('pc-net', Math.round(parseFloat(st.pc.net)) + ' KB/s');");
+  add("    set('pc-net', Math.round(parseFloat(st.pc.net)) + tr(' KB/s'));");
   add("    set('pc-ram', Math.round(parseFloat(st.pc.ram)) + '%');");
   add("    set('pc-disk', Math.round(parseFloat(st.pc.disk)) + '%');");
   add("  } else { hide('pc-no-data', false); hide('pc-grid', true); }");
@@ -1364,18 +1381,18 @@ void WebServerService::handleRoot() {
   add("  if (st.media && st.media.name && st.media.name !== '' && st.media.author && st.media.author !== '') {");
   add("    hide('media-no-data', true); hide('media-grid', false);");
   add("    let s = st.media.status || 'stopped';");
-  add("    set('web-media-status', s.charAt(0).toUpperCase() + s.slice(1));");
+  add("    set('web-media-status', tr(s.charAt(0).toUpperCase() + s.slice(1)));");
   add("    set('web-media-name', st.media.name);");
   add("    set('web-media-author', st.media.author);");
-  add("    set('web-media-album', st.media.album || 'Unknown');");
+  add("    set('web-media-album', st.media.album || tr('Unknown'));");
   add("  } else { hide('media-no-data', false); hide('media-grid', true); }");
 
   add("  if (st.printer !== undefined) {");
   add("    hide('bambu-no-data', true); hide('bambu-grid', false);");
-  add("    set('bambu-status', st.printer.status);");
-  add("    set('bambu-prog', st.printer.progress + '% | ' + st.printer.time + 'm<br><span style=\"font-size:0.9rem\">Layer: ' + st.printer.layer + '/' + st.printer.total_layers + '</span>', true);");
-  add("    set('bambu-temps', 'Nozzle: ' + parseFloat(st.printer.nozzle).toFixed(1) + '/' + parseFloat(st.printer.nozzle_target).toFixed(1) + '<br>Bed: ' + parseFloat(st.printer.bed).toFixed(1) + '/' + parseFloat(st.printer.bed_target).toFixed(1), true);");
-  add("    set('bambu-fans', 'Part: ' + st.printer.fan_part + ' | Aux: ' + st.printer.fan_aux);");
+  add("    set('bambu-status', tr(st.printer.status));");
+  add("    set('bambu-prog', st.printer.progress + '% | ' + st.printer.time + tr('m') + '<br><span style=\"font-size:0.9rem\">' + tr('Layer:') + ' ' + st.printer.layer + '/' + st.printer.total_layers + '</span>', true);");
+  add("    set('bambu-temps', tr('Nozzle:') + ' ' + parseFloat(st.printer.nozzle).toFixed(1) + '/' + parseFloat(st.printer.nozzle_target).toFixed(1) + '<br>' + tr('Bed:') + ' ' + parseFloat(st.printer.bed).toFixed(1) + '/' + parseFloat(st.printer.bed_target).toFixed(1), true);");
+  add("    set('bambu-fans', tr('Part:') + ' ' + st.printer.fan_part + ' | ' + tr('Aux:') + ' ' + st.printer.fan_aux);");
   add("  } else { hide('bambu-no-data', false); hide('bambu-grid', true); }");
 
   add("  if (st.flight !== undefined) {");
@@ -1386,14 +1403,42 @@ void WebServerService::handleRoot() {
   add("    set('flight-closest', flClosest, true);");
   add("  } else { hide('flight-no-data', false); hide('flight-grid', true); }");
 
-  add("  if (st.pc && st.pc.status !== undefined) set('pc-link-status', st.pc.status);");
-  add("}).catch(e => console.log('Sync error:', e)); } setInterval(updateData, 15000); updateData();");
+  add("  if (st.pc && st.pc.status !== undefined) set('pc-link-status', window.t ? window.t(st.pc.status) : st.pc.status);");
+  add("}).catch(e => console.log('Sync error:', e)); }");
+  add("document.querySelectorAll('.lang-btn').forEach(btn => btn.addEventListener('click', () => { const lang = btn.dataset.lang; if (window.applyUiLanguage) window.applyUiLanguage(lang); fetch('/lang', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ui_lang: lang }) }).catch(()=>{}); }));");
+  add("const uiLangSel = document.getElementById('ui_lang'); if (uiLangSel) uiLangSel.addEventListener('change', () => { if (window.applyUiLanguage) window.applyUiLanguage(uiLangSel.value); });");
+  add("if (window.applyUiLanguage) window.applyUiLanguage('" + String(config.ui_lang == "ru" ? "ru" : "en") + "');");
+  add("setInterval(updateData, 15000); updateData();");
   add("</script></div></body></html>");
 
   if (chunk.length() > 0) {
     server.sendContent(chunk);
   }
   server.sendContent(""); 
+}
+
+void WebServerService::handleI18nScript() {
+  server.sendHeader("Cache-Control", "public, max-age=86400");
+  server.send_P(HTTP_OK, "application/javascript; charset=utf-8", WEB_I18N_SCRIPT);
+}
+
+void WebServerService::handleLang() {
+  if (!server.hasArg("plain")) {
+    server.send(HTTP_BAD_REQUEST, "text/plain", "Body not received");
+    return;
+  }
+  StaticJsonDocument<128> doc;
+  if (deserializeJson(doc, server.arg("plain"))) {
+    server.send(HTTP_BAD_REQUEST, "text/plain", "Invalid JSON");
+    return;
+  }
+  if (doc.containsKey("ui_lang")) {
+    String lang = doc["ui_lang"].as<String>();
+    state->config.ui_lang = (lang == "ru") ? "ru" : "en";
+    extern ConfigManager configManager;
+    configManager.saveConfig(state->config);
+  }
+  server.send(HTTP_OK, "text/plain", "Saved");
 }
 
 void WebServerService::handleSave() {
