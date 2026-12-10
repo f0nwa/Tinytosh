@@ -38,15 +38,34 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pio-
 
-      - name: Install PlatformIO
-        run: pip install --upgrade platformio
+      - name: Install PlatformIO & esptool
+        run: pip install --upgrade platformio "esptool>=4.7,<5"
 
       - name: Build EN and RU factory firmware
         run: |
+          set -euo pipefail
           pio run -d TinytoshESP32 -e esp32-c3-supermini
           pio run -d TinytoshESP32 -e esp32-c3-supermini-ru
-          cp TinytoshESP32/.pio/build/esp32-c3-supermini/firmware.factory.bin Tinytosh.bin
-          cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.factory.bin Tinytosh-ru.bin
+          merge_factory() {
+            local env_name="$1"
+            local out_file="$2"
+            local build_dir="TinytoshESP32/.pio/build/${env_name}"
+            if [ -f "${build_dir}/firmware.factory.bin" ]; then
+              cp "${build_dir}/firmware.factory.bin" "${out_file}"
+            else
+              local boot_app0
+              boot_app0="$(find ~/.platformio/packages/framework-arduinoespressif32* -name boot_app0.bin | head -n 1)"
+              python3 -m esptool --chip esp32c3 merge_bin -o "${out_file}" \
+                --flash_mode dio --flash_freq 80m --flash_size 4MB \
+                0x0000 "${build_dir}/bootloader.bin" \
+                0x8000 "${build_dir}/partitions.bin" \
+                0xe000 "${boot_app0}" \
+                0x10000 "${build_dir}/firmware.bin"
+            fi
+          }
+          merge_factory esp32-c3-supermini Tinytosh.bin
+          merge_factory esp32-c3-supermini-ru Tinytosh-ru.bin
+          ls -lh Tinytosh.bin Tinytosh-ru.bin
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
