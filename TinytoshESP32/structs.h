@@ -8,7 +8,7 @@
 #endif
 
 #ifndef TINYTOSH_FW_VERSION
-#define TINYTOSH_FW_VERSION "1.1.5-ru.1"
+#define TINYTOSH_FW_VERSION "1.1.5-ru.2"
 #endif
 
 const int MAX_MULTI_ENTRIES = 5;

@@ -120,7 +120,7 @@ void TimeService::syncNTP(const String& ianaTimezone) {
   String posixTimezone = lookupPosixTimezone(ianaTimezone);
   
   Serial.printf("TimeService: Configuring NTP with POSIX rule: %s\n", posixTimezone.c_str()); 
-  configTime(gmtOffset_sec, daylightOffset_sec, NTP_SERVER);
+  configTime(gmtOffset_sec, daylightOffset_sec, NTP_SERVER, NTP_SERVER_2, NTP_SERVER_3);
   
   setenv("TZ", posixTimezone.c_str(), 1); 
   tzset(); 
@@ -128,7 +128,7 @@ void TimeService::syncNTP(const String& ianaTimezone) {
   Serial.println("TimeService: Waiting for NTP time sync..."); 
   time_t now = 0;
   int retryCount = 0;
-  while (now < 1672531200L && retryCount < 20) { 
+  while (now < 1672531200L && retryCount < 30) { 
     delay(500);
     now = time(nullptr);
     retryCount++;

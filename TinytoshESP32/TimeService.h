@@ -24,7 +24,9 @@ private:
     // Location is fetched before NTP on boot. Keep the existing HTTP transport
     // so the first lookup does not depend on a clock needed to validate TLS.
     static constexpr const char* LOCATION_API_URL = "http://ipwho.is/";
-    static constexpr const char* NTP_SERVER = "pool.ntp.org";
+    static constexpr const char* NTP_SERVER = "ru.pool.ntp.org";
+    static constexpr const char* NTP_SERVER_2 = "pool.ntp.org";
+    static constexpr const char* NTP_SERVER_3 = "time.cloudflare.com";
     const long  gmtOffset_sec = 0;
     const int   daylightOffset_sec = 0;
 
