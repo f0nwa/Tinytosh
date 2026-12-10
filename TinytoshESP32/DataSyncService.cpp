@@ -10,6 +10,7 @@
 #include "CryptoService.h"
 #include "CurrencyService.h"
 #include "DaylightService.h"
+#include "DisplayI18n.h"
 #include "DisplayService.h"
 #include "FlightService.h"
 #include "IssService.h"
@@ -95,17 +96,18 @@ void DataSyncService::markFetched(ScreenType screen) {
 
 void DataSyncService::runFullSync(AppState& state) {
     Config& config = state.config;
+    bool ru = DisplayI18n::isRussian(config.display_lang.c_str());
 
     // 1. Location Detection
     if (config.auto_detect) {
-        displayService.showOLEDStatus({"\n", "\n", "Detecting Location...", "\n", "Please wait..."}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Определение локации..." : "Detecting Location...", "\n", ru ? "Подождите..." : "Please wait..."}, true);
         if (timeService.fetchLocationData(config)) {
             Serial.println("Location updated via IP");
         }
     }
 
     // 2. Sync Time (Depends on Location/Timezone)
-    displayService.showOLEDStatus({"\n", "\n", "Syncing Time...", "\n", "Timezone:", config.timezone}, true);
+    displayService.showOLEDStatus({"\n", "\n", ru ? "Синхр. времени..." : "Syncing Time...", "\n", ru ? "Пояс:" : "Timezone:", config.timezone}, true);
     timeService.syncNTP(config.timezone);
 
     struct tm timeinfo;
@@ -115,13 +117,13 @@ void DataSyncService::runFullSync(AppState& state) {
 
     // 3. Fetch Calendar (Holidays - Depends on Country (Country Code))
     if (config.show_calendar && config.calendar_show_holidays && state.calendar.last_fetch_year != current_year) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Calendar...", "\n", "Country:", config.country}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Календарь..." : "Updating Calendar...", "\n", ru ? "Страна:" : "Country:", config.country}, true);
         calendarService.fetchHolidays(config.country_code, state.calendar);
     }
 
     // 4. Fetch Weather (Depends on Lat/Lon)
     if (config.show_weather) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Weather...", "\n", "Location:", config.city}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Погода..." : "Updating Weather...", "\n", ru ? "Город:" : "Location:", config.city}, true);
         String updateTime = TimeService::getCurrentTime(config.time_format);
         weatherService.fetchWeather(config, state.weather, updateTime);
         markFetched(SCREEN_WEATHER);
@@ -129,48 +131,48 @@ void DataSyncService::runFullSync(AppState& state) {
 
     // 5. Fetch Air Quality (Depends on Lat/Lon)
     if (config.show_aqi) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating AQI...", "\n", "Location:", config.city}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Качество воздуха..." : "Updating AQI...", "\n", ru ? "Город:" : "Location:", config.city}, true);
         airQualityService.fetchAirQuality(config, state.aqi);
         markFetched(SCREEN_AIR_QUALITY);
     }
 
     // 6. Fetch Daylight (Depends on Lat/Lon)
     if (config.show_daylight && state.daylight.last_fetch_yday != current_yday) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Daylight...", "\n", "Location:", config.city}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Световой день..." : "Updating Daylight...", "\n", ru ? "Город:" : "Location:", config.city}, true);
         daylightService.fetchDaylight(config, state.daylight);
     }
 
     // 7. Fetch Moon (Depends on Lat/Lon)
     if (config.show_moon && state.moon.last_fetch_yday != current_yday) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Moon...", "\n", "Location:", config.city}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Фаза Луны..." : "Updating Moon...", "\n", ru ? "Город:" : "Location:", config.city}, true);
         moonService.fetchMoon(config, state.moon);
     }
 
     // 8. Fetch ISS (Independent)
     if (config.show_iss) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating ISS...", "\n", "Tracking:", "Space Station"}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Трекер МКС..." : "Updating ISS...", "\n", ru ? "Объект:" : "Tracking:", ru ? "МКС" : "Space Station"}, true);
         issService.fetchIss(config, state.iss, true);
         markFetched(SCREEN_ISS);
     }
 
     // 9. Fetch Flight Radar (Depends on Lat/Lon)
     if (config.show_flight) {
-        displayService.showOLEDStatus({"\n", "\n", "Updating Flights...", "\n", "Radius:", String(config.flight_radius_nm) + " nm"}, true);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Радар полётов..." : "Updating Flights...", "\n", ru ? "Радиус:" : "Radius:", String(config.flight_radius_nm) + (ru ? " м.м" : " nm")}, true);
         flightService.fetchFlights(config, state.flight);
         markFetched(SCREEN_FLIGHT);
     }
 
     // 10. Fetch Population (Depends on Country Code)
     if (config.show_population && state.population.last_fetch_yday != current_yday) {
-        String popLoc = (config.pop_show_world && config.pop_show_country && config.country_code != "") ? ("World + " + config.country_code) : (config.pop_show_world ? "World" : config.country_code);
-        displayService.showOLEDStatus({"\n", "\n", "Updating Populace...", "\n", "Location:", popLoc}, true);
+        String popLoc = (config.pop_show_world && config.pop_show_country && config.country_code != "") ? ((ru ? "Мир + " : "World + ") + config.country_code) : (config.pop_show_world ? (ru ? "Мир" : "World") : config.country_code);
+        displayService.showOLEDStatus({"\n", "\n", ru ? "Население..." : "Updating Populace...", "\n", ru ? "Регион:" : "Location:", popLoc}, true);
         populationService.fetchPopulation(config, state.population);
     }
 
     // 11. Fetch Stocks (Independent)
     if (config.show_stock) {
         for (int i = 0; i < config.stock_count; i++) {
-            displayService.showOLEDStatus({"\n", "\n", "Updating Stocks...", "\n", "Stock:", config.stock_symbols[i]}, true);
+            displayService.showOLEDStatus({"\n", "\n", ru ? "Акции..." : "Updating Stocks...", "\n", ru ? "Тикер:" : "Stock:", config.stock_symbols[i]}, true);
             stockService.fetchStock(config.stock_symbols[i], state.stocks[i]);
         }
         markFetched(SCREEN_STOCK);
@@ -179,7 +181,7 @@ void DataSyncService::runFullSync(AppState& state) {
     // 12. Fetch Crypto (Independent)
     if (config.show_crypto) {
         for (int i = 0; i < config.crypto_count; i++) {
-            displayService.showOLEDStatus({"\n", "\n", "Updating Crypto...", "\n", "Ticker ID:", String(config.crypto_ids[i])}, true);
+            displayService.showOLEDStatus({"\n", "\n", ru ? "Криптовалюты..." : "Updating Crypto...", "\n", ru ? "Монета ID:" : "Ticker ID:", String(config.crypto_ids[i])}, true);
             cryptoService.fetchPrice(config.crypto_ids[i], state.cryptos[i]);
         }
         markFetched(SCREEN_CRYPTO);
@@ -193,13 +195,13 @@ void DataSyncService::runFullSync(AppState& state) {
             String targetUpper = String(config.currency_targets[i]);
             targetUpper.toUpperCase();
 
-            displayService.showOLEDStatus({"\n", "\n", "Updating Currency...", "\n", "Currencies:", baseUpper + " -> " + targetUpper}, true);
+            displayService.showOLEDStatus({"\n", "\n", ru ? "Курсы валют..." : "Updating Currency...", "\n", ru ? "Пара:" : "Currencies:", baseUpper + " -> " + targetUpper}, true);
             currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], state.currencies[i]);
         }
         markFetched(SCREEN_CURRENCY);
     }
 
-    displayService.showOLEDStatus({"\n", "\n", "Data Updated", "\n", "\n", "Tinytosh is Ready", "\n", "\n", "Welcome!"}, true);
+    displayService.showOLEDStatus({"\n", "\n", ru ? "Данные обновлены" : "Data Updated", "\n", "\n", ru ? "Tinytosh готов" : "Tinytosh is Ready", "\n", "\n", ru ? "Добро пожаловать!" : "Welcome!"}, true);
 
     // 14. Save Everything
     configManager.saveConfig(config);

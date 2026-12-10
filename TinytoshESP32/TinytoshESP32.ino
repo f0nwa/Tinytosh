@@ -162,6 +162,11 @@ void setup() {
   displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Connecting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::SearchingWifi, ru)}, true);
 
   if (wm.autoConnect(AP_SSID, AP_PASS)) {
+    // Shut down SoftAP left over from captive portal so lwIP routes DNS/HTTP cleanly via STA
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_STA);
+    delay(300);
+
     String ipAddress = WiFi.localIP().toString();
     String mac = WiFi.macAddress();
     mac.replace(":", "");

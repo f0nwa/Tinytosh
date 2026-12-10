@@ -2,6 +2,7 @@
 
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <WiFi.h>
 #include <time.h>
 
 #include "DisplayI18n.h"
@@ -18,29 +19,45 @@ bool TimeService::fetchLocationData(Config& config) {
 
   Serial.println("TimeService: Fetching location from ipwho.is -> " + String(LOCATION_API_URL));
 
-  HTTPClient http;
-  http.setReuse(false);
-  if (!http.begin(LOCATION_API_URL)) {
-    Serial.println("TimeService: Could not initialize location request; keeping previous location.");
-    http.end();
-    return false;
-  }
-  http.setConnectTimeout(5000);
-  http.setTimeout(10000);
-  const int httpCode = http.GET();
-  if (httpCode != HTTP_CODE_OK) {
+  String payload;
+  bool gotResponse = false;
+  for (int attempt = 1; attempt <= 2; attempt++) {
+    if (WiFi.status() != WL_CONNECTED) {
+      Serial.println("TimeService: WiFi not connected; waiting before location lookup...");
+      delay(1000);
+    }
+
+    HTTPClient http;
+    http.setReuse(false);
+    if (!http.begin(LOCATION_API_URL)) {
+      Serial.println("TimeService: Could not initialize location request; keeping previous location.");
+      http.end();
+      return false;
+    }
+    http.setConnectTimeout(5000);
+    http.setTimeout(8000);
+    const int httpCode = http.GET();
+    if (httpCode == HTTP_CODE_OK) {
+      payload = http.getString();
+      http.end();
+      gotResponse = true;
+      break;
+    }
+
     if (httpCode < 0) {
-      Serial.printf("TimeService: ipwho.is connection failed: %d (%s); keeping previous location.\n",
-                    httpCode, HTTPClient::errorToString(httpCode).c_str());
+      Serial.printf("TimeService: ipwho.is attempt %d failed: %d (%s)\n",
+                    attempt, httpCode, HTTPClient::errorToString(httpCode).c_str());
     } else {
-      Serial.printf("TimeService: ipwho.is HTTP %d; keeping previous location.\n", httpCode);
+      Serial.printf("TimeService: ipwho.is attempt %d HTTP %d\n", attempt, httpCode);
     }
     http.end();
-    return false;
+    if (attempt < 2) delay(1500);
   }
 
-  const String payload = http.getString();
-  http.end();
+  if (!gotResponse) {
+    Serial.println("TimeService: Keeping previous location after failed attempts.");
+    return false;
+  }
 
   // Keep only the fields needed by the device, regardless of the full API size.
   StaticJsonDocument<256> filter;
