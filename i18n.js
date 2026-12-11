@@ -53,5 +53,136 @@
         }
       });
     });
+
+    if (currentLang === "ru") {
+      installEspWebToolsRuTranslator();
+    }
   });
+
+  function installEspWebToolsRuTranslator() {
+    const EWT_RU = {
+      "Install": "Установить",
+      "INSTALL": "УСТАНОВИТЬ",
+      "Cancel": "Отмена",
+      "CANCEL": "ОТМЕНА",
+      "Back": "Назад",
+      "BACK": "НАЗАД",
+      "Next": "Далее",
+      "NEXT": "ДАЛЕЕ",
+      "Retry": "Повторить",
+      "RETRY": "ПОВТОРИТЬ",
+      "Close": "Закрыть",
+      "CLOSE": "ЗАКРЫТЬ",
+      "Skip": "Пропустить",
+      "SKIP": "ПРОПУСТИТЬ",
+      "Continue": "Продолжить",
+      "CONTINUE": "ПРОДОЛЖИТЬ",
+      "Connect": "Подключить",
+      "CONNECT": "ПОДКЛЮЧИТЬ",
+      "Logs & Console": "Логи и консоль",
+      "Reset Device": "Перезагрузить плату",
+      "Visit Device": "Открыть устройство",
+      "Change Wi-Fi": "Сменить Wi-Fi",
+      "Connect to Wi-Fi": "Подключить к Wi-Fi",
+      "Download Logs": "Скачать логи",
+      "Clear": "Очистить",
+      "Erase device": "Очистить память устройства",
+      "Confirm Installation": "Подтверждение прошивки",
+      "All data on the device will be erased.": "Все данные на устройстве будут стёрты.",
+      "This will erase all existing data on your device.": "Все текущие данные на устройстве будут удалены.",
+      "Preparing installation": "Подготовка к прошивке…",
+      "Erasing": "Очистка памяти…",
+      "Installing": "Прошивка устройства…",
+      "Wrapping up": "Завершение прошивки…",
+      "Installation complete!": "Прошивка завершена!",
+      "Installation failed": "Ошибка прошивки",
+      "No port selected.": "Порт не выбран.",
+      "Failed to open serial port.": "Не удалось открыть последовательный порт.",
+      "Failed to initialize. Try resetting your device or holding the BOOT button while clicking INSTALL.": "Не удалось подключиться. Попробуйте перезагрузить плату или зажать кнопку BOOT при нажатии «Установить».",
+      "Make sure you close anything using your devices com port (e.g. Serial monitor)": "Убедитесь, что порт не занят другими программами (например, монитором порта).",
+      "Your browser is not supported": "Ваш браузер не поддерживается",
+      "Use Google Chrome or Microsoft Edge on desktop.": "Используйте Google Chrome, Edge или другой браузер на базе Chromium на компьютере.",
+      "Powered by ESP Web Tools": "Работает на ESP Web Tools",
+      "Installation": "Прошивка",
+      "Logs": "Логи",
+      "Console": "Консоль",
+      "Connecting": "Подключение…",
+      "Connected": "Подключено",
+      "Disconnected": "Отключено"
+    };
+
+    function translateEwtString(raw) {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (EWT_RU[trimmed]) return EWT_RU[trimmed];
+      if (/^Install\s+(.+)$/i.test(trimmed)) {
+        return trimmed.replace(/^Install\s+/i, "Установить ");
+      }
+      if (/^Do you want to install\s+(.+?)\??$/i.test(trimmed)) {
+        return trimmed.replace(/^Do you want to install\s+/i, "Установить ");
+      }
+      if (/^Your device is now running\s+(.+)$/i.test(trimmed)) {
+        return trimmed.replace(/^Your device is now running\s+/i, "На устройство установлена прошивка ");
+      }
+      if (/^Installing\s+(\d+%)$/i.test(trimmed)) {
+        return trimmed.replace(/^Installing\s+/i, "Прошивка: ");
+      }
+      if (/^Erasing\s+(\d+%)$/i.test(trimmed)) {
+        return trimmed.replace(/^Erasing\s+/i, "Очистка: ");
+      }
+      if (/^Preparing installation\.\.\.$/i.test(trimmed)) {
+        return "Подготовка к прошивке…";
+      }
+      return null;
+    }
+
+    const observedRoots = new WeakSet();
+
+    function processNode(root) {
+      if (!root) return;
+      if (!observedRoots.has(root)) {
+        observedRoots.add(root);
+        const obs = new MutationObserver(() => processNode(root));
+        obs.observe(root, { childList: true, subtree: true, characterData: true });
+      }
+
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
+      let node;
+      while ((node = walker.nextNode())) {
+        const translated = translateEwtString(node.nodeValue || "");
+        if (translated) {
+          const lead = node.nodeValue.match(/^\s*/)[0];
+          const trail = node.nodeValue.match(/\s*$/)[0];
+          const nextVal = lead + translated + trail;
+          if (node.nodeValue !== nextVal) node.nodeValue = nextVal;
+        }
+      }
+
+      if (root.querySelectorAll) {
+        root.querySelectorAll("*").forEach((el) => {
+          if (el.label && typeof el.label === "string") {
+            const tr = translateEwtString(el.label);
+            if (tr && el.label !== tr) el.label = tr;
+          }
+          if (el.heading && typeof el.heading === "string") {
+            const tr = translateEwtString(el.heading);
+            if (tr && el.heading !== tr) el.heading = tr;
+          }
+          if (el.shadowRoot) processNode(el.shadowRoot);
+        });
+      }
+    }
+
+    const bodyObs = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const n of m.addedNodes) {
+          if (n.nodeType === 1 && n.tagName && n.tagName.toLowerCase().startsWith("ewt-")) {
+            processNode(n);
+            if (n.shadowRoot) processNode(n.shadowRoot);
+          }
+        }
+      }
+    });
+    bodyObs.observe(document.body, { childList: true });
+  }
 })();

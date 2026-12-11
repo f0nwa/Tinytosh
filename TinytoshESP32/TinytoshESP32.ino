@@ -32,6 +32,47 @@ const char* AP_SSID = "Tinytosh";
 const char* AP_PASS = "Tinytosh";
 const char* PREF_NAMESPACE = "tinytosh_config";
 
+static const char WM_RU_HEAD[] PROGMEM = R"rawliteral(<script>
+document.addEventListener('DOMContentLoaded',function(){
+  var m={
+    'Configure WiFi':'Настроить Wi-Fi',
+    'Configure WiFi (No scan)':'Настроить Wi-Fi (без сканирования)',
+    'Info':'Информация',
+    'Setup':'Настройки',
+    'Close':'Закрыть',
+    'Restart':'Перезагрузить',
+    'Exit':'Выход',
+    'Erase':'Сбросить',
+    'Update':'Обновить',
+    'Save':'Сохранить',
+    'Refresh':'Обновить список',
+    'Erase WiFi config':'Сбросить настройки Wi-Fi',
+    'Back':'Назад',
+    'SSID':'Имя сети (SSID)',
+    'Password':'Пароль',
+    'Show Password':'Показать пароль',
+    'Saving Credentials':'Сохранение данных…',
+    'Trying to connect ESP to network.':'Подключение Tinytosh к сети Wi-Fi.',
+    'If it fails reconnect to AP to try again':'Если не получится, снова подключитесь к сети Tinytosh.',
+    'Saved':'Сохранено',
+    'No AP set':'Сеть Wi-Fi не настроена',
+    'Connected':'Подключено',
+    'Not connected':'Не подключено',
+    'Authentication failure':'Неверный пароль',
+    'AP not found':'Сеть не найдена',
+    'Could not connect':'Не удалось подключиться',
+    'No networks found. Refresh to scan again.':'Сети не найдены. Нажмите «Обновить список».'
+  };
+  var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,null),n;
+  while((n=w.nextNode())){
+    var t=n.nodeValue.trim();
+    if(m[t]) n.nodeValue=n.nodeValue.replace(t,m[t]);
+    else if(t.indexOf(' to ')===0) n.nodeValue=n.nodeValue.replace(' to ',' к ');
+    else if(t.indexOf('with IP ')===0) n.nodeValue=n.nodeValue.replace('with IP ','IP: ');
+  }
+});
+</script>)rawliteral";
+
 // Global Data Structure
 AppState appState;
 
@@ -151,6 +192,10 @@ void setup() {
   bambuService.begin(&appState.config, &appState.bambu);
 
   WiFiManager wm;
+  wm.setTitle("Tinytosh Wi-Fi");
+  if (appState.config.ui_lang == "ru") {
+    wm.setCustomHeadElement(WM_RU_HEAD);
+  }
   wm.setConnectTimeout(15);
   wm.setConnectRetries(3);
 
@@ -165,6 +210,7 @@ void setup() {
     // Shut down SoftAP left over from captive portal so lwIP routes DNS/HTTP cleanly via STA
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
     delay(300);
 
     String ipAddress = WiFi.localIP().toString();

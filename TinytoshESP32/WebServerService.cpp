@@ -31,6 +31,8 @@ void WebServerService::begin() {
   server.on("/ota/check", HTTP_GET, [this](){ this->handleOtaCheck(); });
   server.on("/ota/github", HTTP_POST, [this](){ this->handleOtaGithub(); });
   server.on("/ota/upload", HTTP_POST, [this](){ this->handleOtaUploadDone(); }, [this](){ this->handleOtaUploadChunk(); });
+  server.on("/config/export", HTTP_GET, [this](){ this->handleConfigExport(); });
+  server.on("/config/import", HTTP_POST, [this](){ this->handleConfigImport(); });
   server.on("/save", HTTP_POST, [this](){ this->handleSave(); });
   server.on("/update", HTTP_GET, [this](){ this->handleUpdate(); }); 
   server.on("/pc-stats", HTTP_POST, [this](){ this->handlePcStats(); });
@@ -828,6 +830,16 @@ void WebServerService::handleRoot() {
   add("</div>");
   add("<button type='submit'>💾 Save & Apply All Settings</button></form>");
 
+  add("<div class='panel mt-25'><h3 class='panel-title'>Backup &amp; Restore Settings</h3>");
+  add("<p class='help-text mt-0'>Save all Tinytosh settings to a JSON file on your computer or restore them after a clean USB flash.</p>");
+  add("<button type='button' id='cfg-export-btn'>⬇️ Export Settings (JSON)</button>");
+  add("<hr>");
+  add("<label class='mt-0'>Restore from Backup (.json file):</label>");
+  add("<input type='file' id='cfg-import-file' accept='.json,application/json'>");
+  add("<button type='button' id='cfg-import-btn'>⬆️ Import Settings &amp; Reboot</button>");
+  add("<div id='cfg-backup-status' class='help-text' style='margin-top:10px;'></div>");
+  add("</div>");
+
   add("<div class='panel mt-25'><h3 class='panel-title'>Firmware Update (OTA)</h3>");
   add("<p class='help-text mt-0'>Current Version: <strong>v" + String(TINYTOSH_FW_VERSION) + "</strong></p>");
   add("<div class='dashboard-grid mt-0'>");
@@ -843,7 +855,7 @@ void WebServerService::handleRoot() {
   add("<div id='ota-progress-wrap' class='hidden' style='margin-top:10px;background:var(--surface-active);border:1px solid var(--border-subtle);border-radius:6px;overflow:hidden;height:14px;'><div id='ota-progress-bar' style='height:100%;width:0%;background:var(--primary-main);transition:width 0.15s;'></div></div>");
   add("</div>");
   
-  add("<script src='/i18n.js?v=3'></script><script>");
+  add("<script src='/i18n.js?v=4'></script><script>");
   add("let formDirty = false;");
 
   add("function updateVisibility(){");
@@ -1435,6 +1447,9 @@ void WebServerService::handleRoot() {
   add("if (otaCheckBtn) otaCheckBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Checking for updates...'); fetch('/ota/check').then(r => r.json()).then(d => { if (d.error) { otaStatus.innerText = tr('Check failed: ') + d.error; } else { const dispLang = (document.getElementById('display_lang') && document.getElementById('display_lang').value === 'ru') ? 'ru' : 'en'; otaGithubUrl = (dispLang === 'ru' && d.ru_url) ? d.ru_url : (d.en_url || ''); if (d.update_available) { otaStatus.innerText = tr('New version available: ') + 'v' + d.latest; otaGhBtn.classList.remove('hidden'); } else { otaStatus.innerText = tr('Up to date: ') + 'v' + d.current + ' (' + tr('latest') + ': v' + d.latest + ')'; if (otaGithubUrl) otaGhBtn.classList.remove('hidden'); } } }).catch(e => { otaStatus.innerText = tr('Check failed: ') + e; }).finally(() => { otaCheckBtn.disabled = false; }); });");
   add("if (otaGhBtn) otaGhBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; if (!otaGithubUrl) return; otaGhBtn.disabled = true; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Downloading & flashing via Wi-Fi... Do not unplug!'); fetch('/ota/github', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url: otaGithubUrl }) }).then(r => r.json()).then(d => { if (d.ok) { otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); } else { otaStatus.innerText = tr('Update failed: ') + (d.error || 'Error'); otaGhBtn.disabled = false; otaCheckBtn.disabled = false; } }).catch(e => { otaStatus.innerText = tr('Update failed: ') + e; otaGhBtn.disabled = false; otaCheckBtn.disabled = false; }); });");
   add("const otaUpBtn = document.getElementById('ota-upload-btn'); if (otaUpBtn) otaUpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('ota-file'); if (!inp || !inp.files || !inp.files[0]) { otaStatus.innerText = tr('Please select a .bin file first.'); return; } const fd = new FormData(); fd.append('firmware', inp.files[0]); const xhr = new XMLHttpRequest(); const pw = document.getElementById('ota-progress-wrap'); const pb = document.getElementById('ota-progress-bar'); pw.classList.remove('hidden'); pb.style.width = '0%'; otaUpBtn.disabled = true; otaStatus.innerText = tr('Uploading firmware...'); xhr.upload.onprogress = e => { if (e.lengthComputable) pb.style.width = Math.round((e.loaded / e.total) * 100) + '%'; }; xhr.onload = () => { try { const d = JSON.parse(xhr.responseText); if (xhr.status === 200 && d.ok) { pb.style.width = '100%'; otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); return; } otaStatus.innerText = tr('Update failed: ') + (d.error || xhr.status); } catch (_) { otaStatus.innerText = tr('Update failed: ') + xhr.status; } otaUpBtn.disabled = false; }; xhr.onerror = () => { otaStatus.innerText = tr('Update failed: network error'); otaUpBtn.disabled = false; }; xhr.open('POST', '/ota/upload'); xhr.send(fd); });");
+  add("const cfgExpBtn = document.getElementById('cfg-export-btn'); const cfgImpBtn = document.getElementById('cfg-import-btn'); const cfgSt = document.getElementById('cfg-backup-status');");
+  add("if (cfgExpBtn) cfgExpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; window.location.href = '/config/export'; if (cfgSt) cfgSt.innerText = tr('Backup downloaded.'); });");
+  add("if (cfgImpBtn) cfgImpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('cfg-import-file'); if (!inp || !inp.files || !inp.files[0]) { cfgSt.innerText = tr('Please select a .json file first.'); return; } cfgImpBtn.disabled = true; cfgSt.innerText = tr('Importing settings...'); inp.files[0].text().then(txt => { try { JSON.parse(txt); } catch (_) { throw new Error(tr('Invalid JSON file.')); } return fetch('/config/import', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: txt }); }).then(r => r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })).then(d => ({ ok: r.ok && d.ok, error: d.error || ('HTTP ' + r.status) }))).then(res => { if (res.ok) { formDirty = false; cfgSt.innerText = tr('Settings imported! Rebooting...'); setTimeout(() => location.reload(), 5000); } else { cfgSt.innerText = tr('Import failed: ') + res.error; cfgImpBtn.disabled = false; } }).catch(e => { cfgSt.innerText = tr('Import failed: ') + (e.message || e); cfgImpBtn.disabled = false; }); });");
   add("if (window.applyUiLanguage) window.applyUiLanguage('" + String(config.ui_lang == "ru" ? "ru" : "en") + "');");
   add("setInterval(updateData, 15000); updateData();");
   add("</script></div></body></html>");
@@ -1600,6 +1615,79 @@ void WebServerService::handleOtaUploadDone() {
   extern DisplayService displayService;
   bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
   displayService.showOLEDStatus({"\n", ru ? "Обновлено!" : "Updated!", "\n", ru ? "Перезагрузка..." : "Rebooting..."}, true);
+  server.send(HTTP_OK, "application/json", "{\"ok\":true}");
+  delay(600);
+  ESP.restart();
+}
+
+void WebServerService::handleConfigExport() {
+  String safeId = "";
+  for (size_t i = 0; i < state->config.device_id.length(); i++) {
+    char c = state->config.device_id[i];
+    if (isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_') safeId += c;
+  }
+  String filename = (safeId.length() > 0 ? safeId : String("tinytosh")) + "-config.json";
+  String json = JsonSerializer::buildConfigJson(state->config);
+  server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(HTTP_OK, "application/json; charset=utf-8", json);
+}
+
+void WebServerService::handleConfigImport() {
+  if (!server.hasArg("plain")) {
+    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Body not received\"}");
+    return;
+  }
+  String body = server.arg("plain");
+  if (body.length() < 2 || body.length() > 8192) {
+    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid file size\"}");
+    return;
+  }
+
+  DynamicJsonDocument doc(5120);
+  DeserializationError err = deserializeJson(doc, body);
+  if (err || !doc.is<JsonObject>()) {
+    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
+    return;
+  }
+
+  JsonObject cfgObj = doc.as<JsonObject>();
+  String payload = body;
+  if (doc.containsKey("config") && doc["config"].is<JsonObject>()) {
+    cfgObj = doc["config"].as<JsonObject>();
+    payload = "";
+    serializeJson(cfgObj, payload);
+  }
+
+  static const char* kSections[] = {
+    "hardware", "general", "theme", "night", "screens", "calendar",
+    "weather", "aqi", "daylight", "moon", "iss", "flight",
+    "population", "stocks", "crypto", "currency", "printer"
+  };
+  bool hasKnownSection = false;
+  for (const char* sec : kSections) {
+    if (cfgObj.containsKey(sec) && cfgObj[sec].is<JsonObject>()) {
+      hasKnownSection = true;
+      break;
+    }
+  }
+  if (!hasKnownSection) {
+    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Not a Tinytosh config file\"}");
+    return;
+  }
+
+  if (!JsonSerializer::parseConfig(payload.c_str(), *state)) {
+    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Failed to parse config\"}");
+    return;
+  }
+
+  extern ConfigManager configManager;
+  configManager.saveConfig(state->config);
+
+  extern DisplayService displayService;
+  bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
+  displayService.showOLEDStatus({"\n", ru ? "Настройки" : "Settings", ru ? "загружены!" : "imported!", "\n", ru ? "Перезагрузка..." : "Rebooting..."}, true);
+
   server.send(HTTP_OK, "application/json", "{\"ok\":true}");
   delay(600);
   ESP.restart();

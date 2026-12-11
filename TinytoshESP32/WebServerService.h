@@ -21,6 +21,8 @@ public:
     void handleOtaGithub();
     void handleOtaUploadChunk();
     void handleOtaUploadDone();
+    void handleConfigExport();
+    void handleConfigImport();
     void handleSave();
     void handleUpdate();
     void handlePcStats();

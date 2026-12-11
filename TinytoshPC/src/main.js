@@ -249,6 +249,7 @@ const CONFIG_FIELD_MAP = {
 
 // State variables
 let isConnected = false;
+let isConnecting = false;
 let connectedTo = "";
 let isConfigLoaded = false;
 let formDirty = false;
@@ -361,7 +362,7 @@ function setUiStatus(text, color, lockDurationMs = 0) {
 
     const status = document.getElementById("status-text");
     if(status) {
-        status.innerText = text;
+        status.innerText = t(text);
         status.style.color = color;
     }
     
@@ -391,7 +392,7 @@ async function updateStats() {
             let val = data.net_down_kb >= 1024 ? (data.net_down_kb / 1024).toFixed(1) : data.net_down_kb;
             let unit = data.net_down_kb >= 1024 ? "MB/s" : "KB/s";
             document.getElementById("dl-val").innerText = val;
-            document.getElementById("dl-unit").innerText = unit;
+            document.getElementById("dl-unit").innerText = t(unit);
         }
         if (data.mem_percent !== undefined) {
             document.getElementById("ram").innerText = Math.round(data.mem_percent) + "%";
@@ -409,7 +410,7 @@ async function updateStats() {
 
             if (mStatus) {
                 const statusText = hasValidMedia ? (data.media_status || "stopped") : "stopped"; 
-                mStatus.innerText = statusText.toUpperCase();
+                mStatus.innerText = t(statusText.toUpperCase());
                 
                 if (statusText === "playing") mStatus.style.color = COLOR_SUCCESS; 
                 else if (statusText === "paused") mStatus.style.color = COLOR_INFO; 
@@ -417,7 +418,7 @@ async function updateStats() {
             }
             
             if (mName) {
-                mName.innerText = hasValidMedia ? data.media_name : "No Media";
+                mName.innerText = hasValidMedia ? data.media_name : t("No Media");
             }
             
             if (mAuthor) {
@@ -467,7 +468,7 @@ function handleDisconnectUI() {
     if(wrap) wrap.classList.add("hidden");
     if(ph) { 
         ph.classList.remove("hidden"); 
-        ph.innerText = "Device configuration will be displayed after connection is established."; 
+        ph.innerText = t("Device configuration will be displayed after connection is established."); 
     }
     
     const logsPanel = document.getElementById("logs-panel");
@@ -482,53 +483,58 @@ async function loadPorts() {
         const select = document.getElementById("port-select");
         const btn = document.getElementById("conn-btn");
         const currentVal = select.value;
-        const isConnecting = btn && btn.innerText === "Connecting...";
 
         select.innerHTML = ""; 
         
         if (statusObj.ports.length === 0) {
             let opt = document.createElement("option");
-            opt.text = "No Ports Found";
+            opt.value = "";
+            opt.text = t("No Ports Found");
             select.add(opt);
         } else {
             statusObj.ports.forEach((p) => {
                 let opt = document.createElement("option");
                 opt.value = p;
-                opt.text = p;
+                opt.text = t(p);
                 select.add(opt);
             });
         }
 
         if (statusObj.status_text && statusObj.status_text.includes("Scanning") && isConnecting) {
-            btn.innerText = "Connect";
+            isConnecting = false;
+            btn.innerText = t("Connect");
             btn.disabled = false;
             if (select) select.disabled = false;
         }
 
         if (statusObj.connected) {
             select.value = statusObj.connected;
+            isConnecting = false;
             if (!isConnected) {
                 isConnected = true;
-                if(btn) { btn.innerText = "Disconnect"; btn.className = "btn-secondary"; btn.disabled = false; }
+                if(btn) { btn.innerText = t("Disconnect"); btn.className = "btn-secondary"; btn.disabled = false; }
                 if(select) select.disabled = true;
 
                 const ph = document.getElementById("config-placeholder");
-                if(ph && !isConfigLoaded) { ph.innerText = "Connection established - waiting for configuration data..."; }
+                if(ph && !isConfigLoaded) { ph.innerText = t("Connection established - waiting for configuration data..."); }
 
                 setTimeout(fetchDeviceData, POST_CONNECT_SYNC_DELAY_MS);
             } else if (statusObj.connected !== connectedTo) {
                 // Connection moved (e.g. Wi-Fi -> USB once the device answered on USB), reload from the new link
                 setTimeout(fetchDeviceData, POST_CONNECT_SYNC_DELAY_MS);
             }
+            if (btn) btn.innerText = t("Disconnect");
             connectedTo = statusObj.connected;
         } else {
             connectedTo = "";
             if (isConnected) {
                 isConnected = false;
-                if(btn) { btn.innerText = "Connect"; btn.className = "btn-secondary"; btn.disabled = false; }
+                if(btn) { btn.innerText = t("Connect"); btn.className = "btn-secondary"; btn.disabled = false; }
                 if(select) select.disabled = false;
                 
                 handleDisconnectUI();
+            } else if (btn && !isConnecting) {
+                btn.innerText = t("Connect");
             }
             if (currentVal && statusObj.ports.includes(currentVal) && !isConnected && !isConnecting) {
                 select.value = currentVal;
@@ -558,18 +564,18 @@ async function loadPorts() {
             
             if (activeConn.startsWith("Serial:")) {
                 if (currentDeviceIp) {
-                    ipText.innerText = `TINYTOSH IP: ${currentDeviceIp}`;
+                    ipText.innerText = `${t("TINYTOSH IP:")} ${currentDeviceIp}`;
                 } else {
-                    ipText.innerText = "TINYTOSH IP: --";
+                    ipText.innerText = `${t("TINYTOSH IP:")} --`;
                 }
             } else {
                 if (statusObj.target_ip) {
                     currentDeviceIp = statusObj.target_ip;
-                    ipText.innerText = `TINYTOSH IP: ${statusObj.target_ip}`;
+                    ipText.innerText = `${t("TINYTOSH IP:")} ${statusObj.target_ip}`;
                 } else if (isConnected && currentDeviceIp) {
-                    ipText.innerText = `TINYTOSH IP: ${currentDeviceIp}`;
+                    ipText.innerText = `${t("TINYTOSH IP:")} ${currentDeviceIp}`;
                 } else {
-                    ipText.innerText = "TINYTOSH IP: --";
+                    ipText.innerText = `${t("TINYTOSH IP:")} --`;
                 }
             }
 
@@ -584,17 +590,17 @@ async function loadPorts() {
                 
                 if (target.startsWith("WiFi:")) {
                     let name = target.split(" ")[1]; 
-                    linkStatus.innerText = "🔒 PAIRED TO " + (name ? name.toUpperCase() : "TINYTOSH");
+                    linkStatus.innerText = t("🔒 PAIRED TO " + (name ? name.toUpperCase() : "TINYTOSH"));
                     linkStatus.style.color = COLOR_SUCCESS;
                 } 
                 else if (target.startsWith("Serial:")) {
                     let port = target.replace("Serial: ", "");
                     let devName = currentDeviceId ? currentDeviceId.toUpperCase() : "USB DEVICE";
-                    linkStatus.innerText = "🔒 PAIRED TO " + devName;
+                    linkStatus.innerText = t("🔒 PAIRED TO " + devName);
                     linkStatus.style.color = COLOR_SUCCESS;
                 }
             } else {
-                linkStatus.innerText = "NOT CONNECTED";
+                linkStatus.innerText = t("NOT CONNECTED");
                 linkStatus.style.color = COLOR_MUTED;
                 currentDeviceId = "";
                 currentDeviceIp = "";
@@ -613,16 +619,18 @@ async function toggleConnection() {
         if (!port || port === "No Ports Found") return;
         try {
             const ph = document.getElementById("config-placeholder");
-            if(ph && !isConfigLoaded) { ph.innerText = "Attempting connection..."; }
+            if(ph && !isConfigLoaded) { ph.innerText = t("Attempting connection..."); }
 
-            btn.innerText = "Connecting...";
+            isConnecting = true;
+            btn.innerText = t("Connecting...");
             btn.disabled = true;
             select.disabled = true;
 
             await invoke("toggle_connection", { portName: port });
         } catch (error) {
-            setUiStatus(error, COLOR_ERROR);
-            btn.innerText = "Connect";
+            isConnecting = false;
+            setUiStatus(String(error), COLOR_ERROR);
+            btn.innerText = t("Connect");
             btn.disabled = false;
             select.disabled = false;
         }
@@ -630,7 +638,8 @@ async function toggleConnection() {
         try {
             await invoke("toggle_connection", { portName: "" });
             isConnected = false;
-            btn.innerText = "Connect"; 
+            isConnecting = false;
+            btn.innerText = t("Connect"); 
             btn.className = "btn-secondary";
             select.disabled = false;
             handleDisconnectUI();
@@ -706,7 +715,7 @@ function updateValueLimits(prefix, maxNoHeader) {
   boxes.forEach(cb => { cb.disabled = !cb.checked && checkedCount >= max; });
 
   const label = document.getElementById(prefix + 'ValuesLabel');
-  if (label) label.innerText = 'Extra Values (' + ((headerRadio && headerRadio.value === '1') ? 'up to 3' : 'up to 6') + '):';
+  if (label) label.innerText = t('Extra Values (' + ((headerRadio && headerRadio.value === '1') ? 'up to 3' : 'up to 6') + '):');
 }
 window.updateValueLimits = updateValueLimits;
 
@@ -1295,7 +1304,7 @@ window.addEventListener("DOMContentLoaded", () => {
         toggleBtn.addEventListener("click", async () => {
             isLoggingPaused = !isLoggingPaused;
             await invoke("toggle_logging", { enable: !isLoggingPaused });
-            toggleBtn.innerText = isLoggingPaused ? "START" : "PAUSE";
+            toggleBtn.innerText = t(isLoggingPaused ? "START" : "PAUSE");
             const logContainer = document.getElementById("log-container");
             if (logContainer) {
                 if (isLoggingPaused) logContainer.classList.add("hidden");
@@ -1386,7 +1395,7 @@ window.addEventListener("DOMContentLoaded", () => {
         e.preventDefault(); 
         
         const saveBtn = document.getElementById('save-settings-btn');
-        saveBtn.innerText = "⏳ Saving...";
+        saveBtn.innerText = t("⏳ Saving...");
         saveBtn.style.opacity = "0.7";
         saveBtn.disabled = true;
         
@@ -1467,6 +1476,8 @@ window.addEventListener("DOMContentLoaded", () => {
         btn.addEventListener("click", () => {
             const lang = btn.dataset.lang;
             applyUiLanguage(lang);
+            loadPorts();
+            updateStats();
             if (isConnected) {
                 invoke("save_device_settings", { jsonPayload: JSON.stringify({ general: { ui_lang: lang } }) }).catch(() => {});
             }
@@ -1475,7 +1486,11 @@ window.addEventListener("DOMContentLoaded", () => {
 
     const uiLangSel = document.getElementById("ui_lang");
     if (uiLangSel) {
-        uiLangSel.addEventListener("change", () => applyUiLanguage(uiLangSel.value));
+        uiLangSel.addEventListener("change", () => {
+            applyUiLanguage(uiLangSel.value);
+            loadPorts();
+            updateStats();
+        });
     }
 
     applyUiLanguage(getSavedUiLanguage());

@@ -25,7 +25,7 @@ const LOOP_INTERVAL_MS: u64 = 1000;          // Base speed of the main backgroun
 // Wi-Fi Telemetry & Connection
 const WIFI_THROTTLE_TICKS: i32 = 3;         // 3 ticks * 1000ms = 3 seconds. Prevents overloading the ESP32's sync web server
 const MAX_WIFI_FAILURES: i32 = 5;           // Consecutive failed HTTP requests before dropping connection and rescanning
-const HTTP_REQUEST_TIMEOUT_MS: u64 = 500;
+const HTTP_REQUEST_TIMEOUT_MS: u64 = 2500;
 const PAIRED_RETRY_COOLDOWN_SEC: u64 = 15;
 const USB_PROBE_INTERVAL_TICKS: i32 = 10;   // While on Wi-Fi, look for a Tinytosh on USB every 10 seconds and switch to it
 const USB_PROBE_TIMEOUT_TICKS: i32 = 5;     // How long a USB probe waits for the SYS_UPDATE handshake
@@ -34,7 +34,7 @@ const USB_RECONNECT_COOLDOWN_SEC: u64 = 60; // Ask a silent Tinytosh to re-conne
 const ESPRESSIF_USB_VID: u16 = 0x303A;  // Skip auto-connecting to a device paired to another PC for this long (ESP releases pairing after 10s of silence)
 
 // Global Delays & Timeouts
-const FETCH_CONFIG_TIMEOUT_SEC: u64 = 2;    
+const FETCH_CONFIG_TIMEOUT_SEC: u64 = 5;    
 const SAVE_CONFIG_TIMEOUT_SEC: u64 = 15;    
 
 const SERIAL_BAUD_RATE: u32 = 115_200;      

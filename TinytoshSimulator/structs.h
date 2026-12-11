@@ -65,6 +65,7 @@ enum AnimType {
 struct Holiday {
   String date;
   String name;
+  String local_name = "";
 };
 
 struct Config {
@@ -87,8 +88,13 @@ struct Config {
   String city = "New York";
   String timezone = "America/New_York";
 
+#ifndef TINYTOSH_DEFAULT_LANG
+#define TINYTOSH_DEFAULT_LANG "en"
+#endif
+
   String time_format = "24";
   bool date_display = false;
+  String display_lang = TINYTOSH_DEFAULT_LANG;
   unsigned long refresh_interval_min = 15;
 
   String theme_bg = "#000000";

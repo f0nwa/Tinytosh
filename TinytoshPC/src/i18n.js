@@ -9,10 +9,19 @@ const RU = {
   "Scanning...": "Поиск…",
   "Start on Boot": "Запускать при входе в систему",
   "Connect": "Подключить",
+  "Connecting...": "Подключение…",
   "Disconnect": "Отключить",
+  "No Ports Found": "Порты не найдены",
   "Waiting for connection...": "Ожидание подключения…",
+  "Attempting connection...": "Попытка подключения…",
+  "Connection established - waiting for configuration data...": "Подключение установлено — ожидание настроек…",
+  "🔍 Scanning for devices...": "🔍 Поиск устройств…",
+  "⏸️ Disconnected": "⏸️ Отключено",
+  "🔌 Connected via USB": "🔌 Подключено по USB",
+  "📶 Connected via WiFi": "📶 Подключено по Wi-Fi",
   "USB Device Logs": "Логи USB-устройства",
   "START": "СТАРТ",
+  "PAUSE": "ПАУЗА",
   "STOP": "СТОП",
   "CLEAR": "ОЧИСТИТЬ",
   "Now Playing": "Сейчас играет",
@@ -80,6 +89,7 @@ const RU = {
   "Dim Start Time:": "Начало затемнения:",
   "Screen Display Order": "Порядок экранов",
   "Drag and drop to rearrange. Disabled screens are locked at the bottom.": "Перетащите для сортировки. Выключенные экраны закреплены внизу.",
+  "Use the UP/DOWN arrows to rearrange. Disabled screens are locked at the bottom.": "Используйте стрелки ▲/▼ для сортировки. Выключенные экраны закреплены внизу.",
   "Time & Date": "Время и дата",
   "Calendar": "Календарь",
   "Weather": "Погода",
@@ -123,6 +133,7 @@ const RU = {
   "Pressure": "Давление",
   "Visibility": "Видимость",
   "Extra Values (up to 6):": "Дополнительные параметры (до 6):",
+  "Extra Values (up to 3):": "Дополнительные параметры (до 3):",
   "Nitrogen Dioxide": "Диоксид азота (NO2)",
   "Carbon Monoxide": "Угарный газ (CO)",
   "Carbon Dioxide": "Углекислый газ (CO2)",
@@ -132,6 +143,7 @@ const RU = {
   "🍃 Air quality data will be available after sync": "🍃 Данные о качестве воздуха появятся после синхронизации",
   "☀️ Daylight data will be available after sync": "☀️ Данные о световом дне появятся после синхронизации",
   "Moon data will be available after sync": "🌙 Данные о Луне появятся после синхронизации",
+  "🌑 Moon data will be available after sync": "🌑 Данные о Луне появятся после синхронизации",
   "🛰️ ISS data will be available after sync": "🛰️ Данные МКС появятся после синхронизации",
   "🛩️ Flight data will be available after sync": "🛩️ Данные о полётах появятся после синхронизации",
   "🌍 Population data will be available after sync": "🌍 Данные о населении появятся после синхронизации",
@@ -167,6 +179,7 @@ const RU = {
   "Moonrise": "Восход Луны",
   "Moonset": "Заход Луны",
   "Minimalistic Mode (Moon phase only)": "Минимализм (только фаза)",
+  "Minimalistic Mode (Hide stats & timeline)": "Минимализм (скрыть статистику и шкалу)",
   "ISS Tracker Screen": "Экран трекера МКС",
   "Currently Over": "Сейчас над",
   "Altitude": "Высота",
@@ -196,6 +209,7 @@ const RU = {
   "Distance": "Дистанция",
   "Route": "Маршрут",
   "Track": "Курс / трек",
+  "Track (°)": "Курс (°)",
   "Type": "Тип",
   "None": "Нет",
   "Population Screen": "Экран населения",
@@ -306,11 +320,31 @@ export function getCurrentUiLanguage() {
   return currentLang;
 }
 
+const MONTHS_RU = { Jan: "янв", Feb: "фев", Mar: "мар", Apr: "апр", May: "май", Jun: "июн", Jul: "июл", Aug: "авг", Sep: "сен", Oct: "окт", Nov: "ноя", Dec: "дек" };
+
 export function t(enText) {
   if (currentLang !== "ru" || typeof enText !== "string") return enText;
   if (RU[enText]) return RU[enText];
-  if (enText.startsWith("Last Update: ")) return "Обновлено: " + enText.slice(13);
+  if (enText.startsWith("Last Update: ")) {
+    const rest = enText.slice(13).replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, (m) => MONTHS_RU[m] || m);
+    return "Обновлено: " + rest;
+  }
   if (enText.startsWith("🔒 Paired to ")) return "🔒 Подключён к " + enText.slice(13);
+  if (enText.startsWith("🔒 PAIRED TO ")) {
+    const name = enText.slice(13);
+    return "🔒 ПОДКЛЮЧЁН К " + (name === "USB DEVICE" ? "USB-УСТРОЙСТВУ" : name);
+  }
+  if (enText.startsWith("TINYTOSH IP: ")) return "IP TINYTOSH: " + enText.slice(13);
+  if (enText.startsWith("Serial: ")) return "USB: " + enText.slice(8);
+  if (enText.startsWith("WiFi: ")) return "Wi-Fi: " + enText.slice(6);
+  if (enText.startsWith("⚪ Connecting to USB (")) return "⚪ Подключение по USB (" + enText.slice(22);
+  if (enText.startsWith("⚪ Connecting to Wi-Fi (")) return "⚪ Подключение по Wi-Fi (" + enText.slice(24);
+  if (enText.startsWith("⏳ Reconnecting (")) return "⏳ Переподключение (" + enText.slice(16);
+  if (/^\d+h \d+m$/.test(enText)) return enText.replace("h", "ч").replace("m", "м");
+  if (enText.endsWith(" km/h")) return enText.slice(0, -5) + " км/ч";
+  if (enText.endsWith(" km")) return enText.slice(0, -3) + " км";
+  if (enText.endsWith(" mph")) return enText.slice(0, -4) + " ми/ч";
+  if (enText.endsWith(" mi")) return enText.slice(0, -3) + " ми";
   return enText;
 }
 
