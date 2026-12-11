@@ -87,7 +87,7 @@ jobs:
           cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.bin dist-release-fw/app-ru.bin
           ls -lh dist-release-fw/
 
-      - name: Attach firmware binaries to draft release
+      - name: Attach firmware binaries and publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -95,8 +95,9 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           RELEASE_ID="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --jq ".[] | select(.tag_name == \"${TAG}\") | .id" | head -n 1)"
           if [ -z "${RELEASE_ID}" ]; then
-            echo "Draft release for ${TAG} not found, creating one..."
-            gh release create "${TAG}" dist-release-fw/*.bin --draft --title "Tinytosh ${TAG}" --notes "ESP32-C3 Firmware (EN & RU factory + OTA .bin)."
+            echo "Draft release for ${TAG} not found, creating and publishing..."
+            gh release create "${TAG}" dist-release-fw/*.bin --latest --title "Tinytosh ${TAG}" --notes "ESP32-C3 Firmware (EN & RU factory + OTA .bin)."
           else
             gh release upload "${TAG}" dist-release-fw/*.bin --clobber
+            gh release edit "${TAG}" --draft=false --latest
           fi
