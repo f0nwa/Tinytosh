@@ -1178,7 +1178,8 @@ void WebServerService::handleRoot() {
   add("document.querySelector('form').addEventListener('input', () => formDirty = true);");
   add("document.querySelector('form').addEventListener('change', () => formDirty = true);");
 
-  add("function updateData() { fetch('/update').then(r => r.json()).then(d => {");
+  add("let otaBusy = false;");
+  add("function updateData() { if (otaBusy) return; fetch('/update').then(r => r.json()).then(d => {");
   add("  const set = (id, val, html=false) => { const el = document.getElementById(id); if(el) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };");
   add("  const hide = (id, state) => { const el = document.getElementById(id); if(el) el.classList.toggle('hidden', state); };");
 
@@ -1444,9 +1445,9 @@ void WebServerService::handleRoot() {
   add("const uiLangSel = document.getElementById('ui_lang'); if (uiLangSel) uiLangSel.addEventListener('change', () => { if (window.applyUiLanguage) window.applyUiLanguage(uiLangSel.value); });");
   add("let otaGithubUrl = '';");
   add("const otaCheckBtn = document.getElementById('ota-check-btn'); const otaGhBtn = document.getElementById('ota-github-btn'); const otaStatus = document.getElementById('ota-status');");
-  add("if (otaCheckBtn) otaCheckBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Checking for updates...'); fetch('/ota/check').then(r => r.json()).then(d => { if (d.error) { otaStatus.innerText = tr('Check failed: ') + d.error; } else { const dispLang = (document.getElementById('display_lang') && document.getElementById('display_lang').value === 'ru') ? 'ru' : 'en'; otaGithubUrl = (dispLang === 'ru' && d.ru_url) ? d.ru_url : (d.en_url || ''); if (d.update_available) { otaStatus.innerText = tr('New version available: ') + 'v' + d.latest; otaGhBtn.classList.remove('hidden'); } else { otaStatus.innerText = tr('Up to date: ') + 'v' + d.current + ' (' + tr('latest') + ': v' + d.latest + ')'; if (otaGithubUrl) otaGhBtn.classList.remove('hidden'); } } }).catch(e => { otaStatus.innerText = tr('Check failed: ') + e; }).finally(() => { otaCheckBtn.disabled = false; }); });");
-  add("if (otaGhBtn) otaGhBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; if (!otaGithubUrl) return; otaGhBtn.disabled = true; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Downloading & flashing via Wi-Fi... Do not unplug!'); fetch('/ota/github', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url: otaGithubUrl }) }).then(r => r.json()).then(d => { if (d.ok) { otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); } else { otaStatus.innerText = tr('Update failed: ') + (d.error || 'Error'); otaGhBtn.disabled = false; otaCheckBtn.disabled = false; } }).catch(e => { otaStatus.innerText = tr('Update failed: ') + e; otaGhBtn.disabled = false; otaCheckBtn.disabled = false; }); });");
-  add("const otaUpBtn = document.getElementById('ota-upload-btn'); if (otaUpBtn) otaUpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('ota-file'); if (!inp || !inp.files || !inp.files[0]) { otaStatus.innerText = tr('Please select a .bin file first.'); return; } const fd = new FormData(); fd.append('firmware', inp.files[0]); const xhr = new XMLHttpRequest(); const pw = document.getElementById('ota-progress-wrap'); const pb = document.getElementById('ota-progress-bar'); pw.classList.remove('hidden'); pb.style.width = '0%'; otaUpBtn.disabled = true; otaStatus.innerText = tr('Uploading firmware...'); xhr.upload.onprogress = e => { if (e.lengthComputable) pb.style.width = Math.round((e.loaded / e.total) * 100) + '%'; }; xhr.onload = () => { try { const d = JSON.parse(xhr.responseText); if (xhr.status === 200 && d.ok) { pb.style.width = '100%'; otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); return; } otaStatus.innerText = tr('Update failed: ') + (d.error || xhr.status); } catch (_) { otaStatus.innerText = tr('Update failed: ') + xhr.status; } otaUpBtn.disabled = false; }; xhr.onerror = () => { otaStatus.innerText = tr('Update failed: network error'); otaUpBtn.disabled = false; }; xhr.open('POST', '/ota/upload'); xhr.send(fd); });");
+  add("if (otaCheckBtn) otaCheckBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; otaBusy = true; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Checking for updates...'); fetch('/ota/check').then(r => r.json()).then(d => { if (d.error) { otaStatus.innerText = tr('Check failed: ') + d.error; } else { const dispLang = (document.getElementById('display_lang') && document.getElementById('display_lang').value === 'ru') ? 'ru' : 'en'; otaGithubUrl = (dispLang === 'ru' && d.ru_url) ? d.ru_url : (d.en_url || ''); if (d.update_available) { otaStatus.innerText = tr('New version available: ') + 'v' + d.latest; otaGhBtn.classList.remove('hidden'); } else { otaStatus.innerText = tr('Up to date: ') + 'v' + d.current + ' (' + tr('latest') + ': v' + d.latest + ')'; if (otaGithubUrl) otaGhBtn.classList.remove('hidden'); } } }).catch(e => { otaStatus.innerText = tr('Check failed: ') + e; }).finally(() => { otaBusy = false; otaCheckBtn.disabled = false; }); });");
+  add("if (otaGhBtn) otaGhBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; if (!otaGithubUrl) return; otaBusy = true; otaGhBtn.disabled = true; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Downloading & flashing via Wi-Fi... Do not unplug!'); fetch('/ota/github', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url: otaGithubUrl }) }).then(r => r.json()).then(d => { if (d.ok) { otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); } else { otaStatus.innerText = tr('Update failed: ') + (d.error || 'Error'); otaBusy = false; otaGhBtn.disabled = false; otaCheckBtn.disabled = false; } }).catch(e => { otaStatus.innerText = tr('Update failed: ') + e; otaBusy = false; otaGhBtn.disabled = false; otaCheckBtn.disabled = false; }); });");
+  add("const otaUpBtn = document.getElementById('ota-upload-btn'); if (otaUpBtn) otaUpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('ota-file'); if (!inp || !inp.files || !inp.files[0]) { otaStatus.innerText = tr('Please select a .bin file first.'); return; } otaBusy = true; const file = inp.files[0]; const fd = new FormData(); fd.append('firmware', file); const xhr = new XMLHttpRequest(); const pw = document.getElementById('ota-progress-wrap'); const pb = document.getElementById('ota-progress-bar'); pw.classList.remove('hidden'); pb.style.width = '0%'; otaUpBtn.disabled = true; otaStatus.innerText = tr('Uploading firmware...'); xhr.timeout = 180000; xhr.upload.onprogress = e => { if (e.lengthComputable) pb.style.width = Math.round((e.loaded / e.total) * 100) + '%'; }; xhr.onload = () => { try { const d = JSON.parse(xhr.responseText); if (xhr.status === 200 && d.ok) { pb.style.width = '100%'; otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); return; } otaStatus.innerText = tr('Update failed: ') + (d.error || xhr.status); } catch (_) { otaStatus.innerText = tr('Update failed: ') + xhr.status; } otaBusy = false; otaUpBtn.disabled = false; }; xhr.onerror = () => { otaStatus.innerText = tr('Update failed: network error'); otaBusy = false; otaUpBtn.disabled = false; }; xhr.ontimeout = () => { otaStatus.innerText = tr('Update failed: network error'); otaBusy = false; otaUpBtn.disabled = false; }; xhr.open('POST', '/ota/upload?size=' + encodeURIComponent(file.size)); xhr.send(fd); });");
   add("const cfgExpBtn = document.getElementById('cfg-export-btn'); const cfgImpBtn = document.getElementById('cfg-import-btn'); const cfgSt = document.getElementById('cfg-backup-status');");
   add("if (cfgExpBtn) cfgExpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; window.location.href = '/config/export'; if (cfgSt) cfgSt.innerText = tr('Backup downloaded.'); });");
   add("if (cfgImpBtn) cfgImpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('cfg-import-file'); if (!inp || !inp.files || !inp.files[0]) { cfgSt.innerText = tr('Please select a .json file first.'); return; } cfgImpBtn.disabled = true; cfgSt.innerText = tr('Importing settings...'); inp.files[0].text().then(txt => { try { JSON.parse(txt); } catch (_) { throw new Error(tr('Invalid JSON file.')); } return fetch('/config/import', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: txt }); }).then(r => r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })).then(d => ({ ok: r.ok && d.ok, error: d.error || ('HTTP ' + r.status) }))).then(res => { if (res.ok) { formDirty = false; cfgSt.innerText = tr('Settings imported! Rebooting...'); setTimeout(() => location.reload(), 5000); } else { cfgSt.innerText = tr('Import failed: ') + res.error; cfgImpBtn.disabled = false; } }).catch(e => { cfgSt.innerText = tr('Import failed: ') + (e.message || e); cfgImpBtn.disabled = false; }); });");
@@ -1485,12 +1486,16 @@ void WebServerService::handleLang() {
 }
 
 void WebServerService::handleOtaCheck() {
+  WiFi.setSleep(false);
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(15);
   HTTPClient http;
   http.setReuse(false);
-  http.setConnectTimeout(5000);
-  http.setTimeout(8000);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setUserAgent("Tinytosh-OTA");
+  http.setConnectTimeout(10000);
+  http.setTimeout(15000);
   const char* versionUrl = "https://f0nwa.github.io/Tinytosh/version.json";
   if (!http.begin(client, versionUrl)) {
     server.send(HTTP_OK, "application/json", "{\"current\":\"" TINYTOSH_FW_VERSION "\",\"error\":\"HTTP init failed\"}");
@@ -1498,7 +1503,7 @@ void WebServerService::handleOtaCheck() {
   }
   int code = http.GET();
   if (code != HTTP_CODE_OK) {
-    String err = "{\"current\":\"" TINYTOSH_FW_VERSION "\",\"error\":\"HTTP " + String(code) + "\"}";
+    String err = "{\"current\":\"" TINYTOSH_FW_VERSION "\",\"error\":\"HTTP " + String(code) + " (" + http.errorToString(code) + ")\"}";
     http.end();
     server.send(HTTP_OK, "application/json", err);
     return;
@@ -1547,19 +1552,24 @@ void WebServerService::handleOtaGithub() {
   bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
   displayService.showOLEDStatus({"\n", ru ? "Обновление OTA..." : "OTA Updating...", "\n", ru ? "Не отключайте" : "Do not unplug"}, true);
 
+  WiFi.setSleep(false);
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(15);
+  client.setTimeout(30);
   HTTPClient http;
   http.setReuse(false);
-  http.setConnectTimeout(8000);
-  http.setTimeout(20000);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setUserAgent("Tinytosh-OTA");
+  http.setConnectTimeout(10000);
+  http.setTimeout(30000);
   if (!http.begin(client, url)) {
     server.send(500, "application/json", "{\"ok\":false,\"error\":\"HTTP begin failed\"}");
     return;
   }
   int code = http.GET();
   if (code != HTTP_CODE_OK) {
-    String err = "{\"ok\":false,\"error\":\"HTTP " + String(code) + "\"}";
+    String err = "{\"ok\":false,\"error\":\"HTTP " + String(code) + " (" + http.errorToString(code) + ")\"}";
     http.end();
     server.send(500, "application/json", err);
     return;
@@ -1572,7 +1582,25 @@ void WebServerService::handleOtaGithub() {
     return;
   }
   WiFiClient* stream = http.getStreamPtr();
-  size_t written = Update.writeStream(*stream);
+  uint8_t buf[2048];
+  size_t written = 0;
+  unsigned long lastDataMs = millis();
+  while (written < (size_t)contentLen) {
+    size_t avail = stream->available();
+    if (avail > 0) {
+      size_t toRead = avail < sizeof(buf) ? avail : sizeof(buf);
+      int n = stream->readBytes(buf, toRead);
+      if (n > 0) {
+        if (Update.write(buf, (size_t)n) != (size_t)n) break;
+        written += (size_t)n;
+        lastDataMs = millis();
+      }
+    } else {
+      if (!http.connected() || (millis() - lastDataMs > 30000)) break;
+      delay(2);
+    }
+    yield();
+  }
   http.end();
   if (written != (size_t)contentLen || !Update.end(true)) {
     String err = "{\"ok\":false,\"error\":\"" + String(Update.errorString()) + "\"}";
@@ -1591,12 +1619,19 @@ void WebServerService::handleOtaUploadChunk() {
   extern DisplayService displayService;
   bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
   if (upload.status == UPLOAD_FILE_START) {
+    WiFi.setSleep(false);
     displayService.showOLEDStatus({"\n", ru ? "Обновление OTA..." : "OTA Updating...", "\n", ru ? "Не отключайте" : "Do not unplug"}, true);
-    Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH);
+    size_t expectedSize = server.hasArg("size") ? (size_t)server.arg("size").toInt() : UPDATE_SIZE_UNKNOWN;
+    if (!Update.begin(expectedSize > 0 ? expectedSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+      Serial.printf("OTA Upload begin failed: %s\n", Update.errorString());
+    }
   } else if (upload.status == UPLOAD_FILE_WRITE) {
     if (Update.isRunning()) {
-      Update.write(upload.buf, upload.currentSize);
+      if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+        Serial.printf("OTA Upload write failed: %s\n", Update.errorString());
+      }
     }
+    yield();
   } else if (upload.status == UPLOAD_FILE_END) {
     if (Update.isRunning()) {
       Update.end(true);
