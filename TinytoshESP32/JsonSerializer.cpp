@@ -187,6 +187,9 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
         weather["precipitation_probability"] = String(state.weather.precipitation_probability, 0);
         weather["pressure"] = String(state.weather.pressure, 0);
         weather["visibility"] = String(state.weather.visibility / 1000.0, 1);
+        if (state.weather.last_success_ms > 0) {
+            weather["age_sec"] = (millis() - state.weather.last_success_ms) / 1000UL;
+        }
     }
 
     if (state.aqi.aqi != -1) {
@@ -203,6 +206,9 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
         aqi["dust"] = String(state.aqi.dust, 1);
         aqi["uv"] = String(state.aqi.uv, 1);
         aqi["ch4"] = String(state.aqi.ch4, 1);
+        if (state.aqi.last_success_ms > 0) {
+            aqi["age_sec"] = (millis() - state.aqi.last_success_ms) / 1000UL;
+        }
     }
 
     if (state.daylight.sunrise_mins != -1) {
@@ -234,6 +240,9 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
         iss["velocity"] = String((int)round(state.iss.velocity)) + (isMiles ? " mph" : " km/h");
         iss["distance"] = String((int)round(IssService::distanceFrom(state.iss, state.config.latitude, state.config.longitude))) + (isMiles ? " mi" : " km");
         iss["visibility"] = state.iss.is_daylight ? "daylight" : "eclipsed";
+        if (state.iss.fetched_at_ms > 0) {
+            iss["age_sec"] = (millis() - state.iss.fetched_at_ms) / 1000UL;
+        }
     }
 
     const bool closestMode = state.config.flight_mode == "closest";
@@ -244,6 +253,9 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
         flight["callsign"] = c.callsign;
         if (closestMode) {
             flight["route"] = c.has_route ? (c.origin_code + " → " + c.destination_code) : "N/A";
+        }
+        if (state.flight.last_success_ms > 0) {
+            flight["age_sec"] = (millis() - state.flight.last_success_ms) / 1000UL;
         }
     }
 
@@ -651,8 +663,8 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
 
     if (!config.show_iss || state.iss.units != config.iss_units) state.iss = IssData();
 
-    if (!config.show_weather) { state.weather.temp = NAN; state.weather.humidity = 0; state.weather.apparent_temperature = NAN; state.weather.wind_speed = NAN; }
-    if (!config.show_aqi) { state.aqi.aqi = -1; state.aqi.pm25 = NAN; state.aqi.pm10 = NAN; state.aqi.no2 = NAN; }
+    if (!config.show_weather) { state.weather.temp = NAN; state.weather.humidity = 0; state.weather.apparent_temperature = NAN; state.weather.wind_speed = NAN; state.weather.last_success_ms = 0; }
+    if (!config.show_aqi) { state.aqi.aqi = -1; state.aqi.pm25 = NAN; state.aqi.pm10 = NAN; state.aqi.no2 = NAN; state.aqi.last_success_ms = 0; }
     if (!config.show_daylight) { state.daylight.sunrise_mins = -1; state.daylight.sunset_mins = -1; state.daylight.noon_mins = -1; state.daylight.length_mins = -1; state.daylight.last_fetch_yday = -1; }
     if (!config.show_moon) { state.moon.rise_mins = -1; state.moon.set_mins = -1; state.moon.curphase = "N/A"; state.moon.fracillum = -1; state.moon.last_fetch_yday = -1; }
     if (!config.show_population) { state.population.world_pop_base = -1; state.population.country_pop_base = -1; state.population.last_fetch_yday = -1; }

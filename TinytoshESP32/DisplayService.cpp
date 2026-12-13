@@ -1938,7 +1938,7 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
 
     if (config.flight_mode == "closest") {
         if (!data.hasAircraft(true)) {
-            drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoAircraft, russianDisplay));
+            drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoAircraft, ru));
             return;
         }
 

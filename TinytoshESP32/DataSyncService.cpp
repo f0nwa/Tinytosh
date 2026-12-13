@@ -132,14 +132,18 @@ void DataSyncService::runFullSync(AppState& state) {
     if (config.show_weather) {
         displayService.showOLEDStatus({"\n", "\n", ru ? "Погода..." : "Updating Weather...", "\n", ru ? "Город:" : "Location:", config.city}, true);
         String updateTime = TimeService::getCurrentTime(config.time_format);
-        weatherService.fetchWeather(config, state.weather, updateTime);
+        if (weatherService.fetchWeather(config, state.weather, updateTime)) {
+            state.weather.last_success_ms = millis();
+        }
         markFetched(SCREEN_WEATHER);
     }
 
     // 5. Fetch Air Quality (Depends on Lat/Lon)
     if (config.show_aqi) {
         displayService.showOLEDStatus({"\n", "\n", ru ? "Качество воздуха..." : "Updating AQI...", "\n", ru ? "Город:" : "Location:", config.city}, true);
-        airQualityService.fetchAirQuality(config, state.aqi);
+        if (airQualityService.fetchAirQuality(config, state.aqi)) {
+            state.aqi.last_success_ms = millis();
+        }
         markFetched(SCREEN_AIR_QUALITY);
     }
 
@@ -165,7 +169,9 @@ void DataSyncService::runFullSync(AppState& state) {
     // 9. Fetch Flight Radar (Depends on Lat/Lon)
     if (config.show_flight) {
         displayService.showOLEDStatus({"\n", "\n", ru ? "Радар полётов..." : "Updating Flights...", "\n", ru ? "Радиус:" : "Radius:", String(config.flight_radius_nm) + (ru ? " м.м" : " nm")}, true);
-        flightService.fetchFlights(config, state.flight);
+        if (flightService.fetchFlights(config, state.flight)) {
+            state.flight.last_success_ms = millis();
+        }
         markFetched(SCREEN_FLIGHT);
     }
 
@@ -284,10 +290,12 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
     if (job->updatedCalendar) state.calendar = job->calendar;
     if (job->updatedWeather) {
         state.weather = job->weather;
+        state.weather.last_success_ms = millis();
         markFetched(SCREEN_WEATHER);
     }
     if (job->updatedAqi) {
         state.aqi = job->aqi;
+        state.aqi.last_success_ms = millis();
         markFetched(SCREEN_AIR_QUALITY);
     }
     if (job->updatedIss) {
@@ -296,6 +304,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
     }
     if (job->updatedFlight) {
         state.flight = job->flight;
+        state.flight.last_success_ms = millis();
         markFetched(SCREEN_FLIGHT);
     }
     if (job->doStock) {

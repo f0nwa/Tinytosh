@@ -72,6 +72,7 @@ struct AppState {
     command_queue: Mutex<Vec<QueuedCommand>>,
     serial_buffer: Mutex<Vec<u8>>,
     latest_config: Mutex<String>,
+    latest_save_ack: Mutex<Option<String>>,
     user_selected_port: Mutex<String>, 
     media_info: Mutex<MediaStats>,
     device_logs: Mutex<Vec<String>>,
@@ -119,11 +120,21 @@ fn next_connection_id(state: &AppState) -> u64 {
     *cid
 }
 
+fn parse_save_ack(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix("SAVE_ACK:")?.trim();
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest)
+    }
+}
+
 fn reset_connection_session(state: &AppState) -> u64 {
     let next_id = next_connection_id(state);
     state.command_queue.lock().unwrap().clear();
     state.serial_buffer.lock().unwrap().clear();
     state.latest_config.lock().unwrap().clear();
+    *state.latest_save_ack.lock().unwrap() = None;
     *state.active_device_id.lock().unwrap() = String::new();
     next_id
 }
@@ -363,12 +374,41 @@ async fn save_device_settings(
                 }
             }
         } else if active.starts_with("Serial:") {
+            let cmd_payload = format!("SAVE_CFG:{}\n", json_payload);
+            *state.latest_save_ack.lock().unwrap() = None;
             state.command_queue.lock().unwrap().push(QueuedCommand {
                 connection_id: conn_id,
-                port_name: active,
-                payload: format!("SAVE_CFG:{}\n", json_payload),
+                port_name: active.clone(),
+                payload: cmd_payload.clone(),
             });
-            Ok("Sent via Serial".into())
+
+            let max_wait_steps = (SAVE_CONFIG_TIMEOUT_SEC * 1000) / 50;
+            for _ in 0..max_wait_steps {
+                if *state.connection_id.lock().unwrap() != conn_id
+                    || *state.active_port_name.lock().unwrap() != active
+                {
+                    return Err("Connection changed".into());
+                }
+                if let Some(ack) = state.latest_save_ack.lock().unwrap().take() {
+                    if ack.eq_ignore_ascii_case("OK") {
+                        return Ok("Saved via Serial".into());
+                    }
+                    return Err(format!("Device failed to save config ({})", ack));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+
+            let mut queue = state.command_queue.lock().unwrap();
+            let before_len = queue.len();
+            queue.retain(|cmd| {
+                !(cmd.connection_id == conn_id && cmd.port_name == active && cmd.payload == cmd_payload)
+            });
+            if queue.len() < before_len {
+                Err("Serial save timeout".into())
+            } else {
+                // Backward compatibility: older firmware without SAVE_ACK already received the command
+                Ok("Sent via Serial".into())
+            }
         } else {
             Err("Not connected".into())
         }
@@ -449,6 +489,7 @@ fn main() {
         command_queue: Mutex::new(Vec::new()),
         serial_buffer: Mutex::new(Vec::new()),
         latest_config: Mutex::new(String::new()),
+        latest_save_ack: Mutex::new(None),
         user_selected_port: Mutex::new(String::new()),
         media_info: Mutex::new(MediaStats::default()),
         device_logs: Mutex::new(Vec::new()),
@@ -1040,6 +1081,8 @@ fn main() {
                                             if let Some(dev_id) = extract_device_id_from_json(json_part) {
                                                 *state.active_device_id.lock().unwrap() = dev_id;
                                             }
+                                        } else if let Some(ack) = parse_save_ack(&line) {
+                                            *state.latest_save_ack.lock().unwrap() = Some(ack.to_string());
                                         } else if !line.is_empty() && log_enabled {
                                             let mut logs = state.device_logs.lock().unwrap();
                                             if logs.len() >= 500 { logs.drain(0..100); }
@@ -1238,5 +1281,13 @@ mod tests {
         let json = r#"{"config":{"network":{"device_id":"Tinytosh-A590"}}}"#;
         assert_eq!(extract_device_id_from_json(json), Some("tinytosh-a590".to_string()));
         assert_eq!(extract_device_id_from_json(r#"{"config":{}}"#), None);
+    }
+
+    #[test]
+    fn test_parse_save_ack() {
+        assert_eq!(parse_save_ack("SAVE_ACK:OK"), Some("OK"));
+        assert_eq!(parse_save_ack("SAVE_ACK: ERR "), Some("ERR"));
+        assert_eq!(parse_save_ack("SAVE_ACK:"), None);
+        assert_eq!(parse_save_ack("SYS_UPDATE:{}"), None);
     }
 }

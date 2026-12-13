@@ -8,7 +8,7 @@
 #endif
 
 #ifndef TINYTOSH_FW_VERSION
-#define TINYTOSH_FW_VERSION "1.1.5-ru.5"
+#define TINYTOSH_FW_VERSION "1.1.5-ru.6"
 #endif
 
 const int MAX_MULTI_ENTRIES = 5;
@@ -229,6 +229,7 @@ struct WeatherData {
   float pressure = NAN;
   float visibility = NAN;
   String update_time = "N/A";
+  unsigned long last_success_ms = 0;
 };
 
 struct AirQualityData {
@@ -244,6 +245,7 @@ struct AirQualityData {
   float uv = NAN;
   float ch4 = NAN;
   String status = "N/A";
+  unsigned long last_success_ms = 0;
 };
 
 struct DaylightData {
@@ -375,18 +377,25 @@ struct FlightData {
   String destination_city = "";
   String aircraft_manufacturer = "";
   String aircraft_type = "";
+  unsigned long last_success_ms = 0;
+
+  bool isStale(unsigned long maxAgeMs = 180000UL) const {
+    return last_success_ms != 0 && (millis() - last_success_ms) > maxAgeMs;
+  }
 
   int aircraftCount(bool closestMode) const {
     return closestMode ? nearby_aircraft_count : radar_aircraft_count;
   }
 
   bool hasAircraft(bool closestMode) const {
+    if (isStale()) return false;
     return aircraftCount(closestMode) > 0 && (!closestMode || closest.callsign.length() > 0);
   }
 
   void invalidateAircraft() {
     radar_aircraft_count = 0;
     nearby_aircraft_count = 0;
+    last_success_ms = 0;
   }
 };
 

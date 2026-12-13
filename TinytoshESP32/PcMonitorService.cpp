@@ -67,21 +67,28 @@ bool PcMonitorService::processLine(const char* line, AppState &state) {
                         String lang = gen["ui_lang"].as<String>();
                         lang.toLowerCase();
                         if (lang == "ru" || lang == "en") {
+                            bool saved = true;
                             if (state.config.ui_lang != lang) {
                                 String prev = state.config.ui_lang;
                                 state.config.ui_lang = lang;
                                 extern ConfigManager configManager;
                                 if (!configManager.saveConfig(state.config)) {
                                     state.config.ui_lang = prev;
+                                    saved = false;
                                 }
                             }
+                            Serial.println(saved ? "SAVE_ACK:OK" : "SAVE_ACK:ERR");
                             return false;
                         }
                     }
                 }
             }
         }
-        return JsonSerializer::parseConfig(payload, state);
+        bool parsed = JsonSerializer::parseConfig(payload, state);
+        if (!parsed) {
+            Serial.println("SAVE_ACK:ERR");
+        }
+        return parsed;
     }
     if (line[0] == '{') {
         parseJson(line, state);

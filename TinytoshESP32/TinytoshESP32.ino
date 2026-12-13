@@ -94,6 +94,7 @@ void handleLongPress();
 ConfigManager configManager(PREF_NAMESPACE);
 DisplayService displayService(128, 64, -1);
 WebServerService webServerService(80, updateAllDataCallback);
+WiFiManager wifiManager;
 HardwareService hardwareService(handleSingleClick, handleDoubleClick, handleLongPress);
 TimeService timeService;
 CalendarService calendarService;
@@ -116,6 +117,9 @@ constexpr unsigned long LONG_PRESS_BANNER_MS = 1000UL;
 unsigned long lastScreenSwitch = 0;
 bool statusOverlayActive = false;
 unsigned long statusOverlayStartedAt = 0;
+bool wifiPortalActive = false;
+bool webServerStarted = false;
+bool wifiEventRegistered = false;
 
 // Core Application Logic
 
@@ -200,11 +204,70 @@ void updateAllDataCallback() {
   scheduleBackgroundResync();
 }
 
+void initDeviceIdFromMac() {
+  String mac = WiFi.macAddress();
+  mac.replace(":", "");
+  if (mac.length() >= 12) {
+    String uniqueName = "tinytosh-" + mac.substring(8);
+    uniqueName.toLowerCase();
+    appState.config.device_id = uniqueName;
+  }
+}
+
+void startStaNetworking(bool runInitialSync) {
+  bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
+
+  // Shut down SoftAP left over from captive portal so lwIP routes DNS/HTTP cleanly via STA
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleep(false);
+  if (!wifiEventRegistered) {
+    wifiEventRegistered = true;
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+      if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+        wifiGotIpPending.store(true);
+      }
+    });
+  }
+  delay(300);
+
+  initDeviceIdFromMac();
+  String ipAddress = WiFi.localIP().toString();
+  appState.config.ip_address = ipAddress;
+
+  Serial.println("WiFi Connected!");
+  Serial.print("IP Address: ");
+  Serial.println(ipAddress);
+
+  if (!webServerStarted) {
+    webServerService.setAppState(&appState);
+    webServerService.begin();
+    webServerStarted = true;
+  }
+
+  if (runInitialSync) {
+    displayService.showOLEDStatus({
+        DisplayI18n::text(DisplayI18n::TextKey::ConnectedToWifi, ru),
+        "",
+        "IP: " + ipAddress,
+        String(DisplayI18n::text(DisplayI18n::TextKey::NamePrefix, ru)) + appState.config.device_id,
+        "",
+        DisplayI18n::text(DisplayI18n::TextKey::Loading, ru)
+    }, true);
+    delay(3000);
+    updateAllData();
+  } else {
+    scheduleBackgroundResync();
+  }
+}
+
 void setup() {
   pcMonitorService.begin();
   delay(100);
 
   configManager.loadConfig(appState.config);
+  initDeviceIdFromMac();
   hardwareService.begin(appState.config);
 
   displayService.begin(appState.config.sda_pin, appState.config.scl_pin);
@@ -215,68 +278,31 @@ void setup() {
   displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Starting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::ConfigLoaded, ru)}, true);
   bambuService.begin(&appState.config, &appState.bambu);
 
-  WiFiManager wm;
-  wm.setTitle("Tinytosh Wi-Fi");
+  wifiManager.setTitle("Tinytosh Wi-Fi");
   if (appState.config.ui_lang == "ru") {
-    wm.setCustomHeadElement(WM_RU_HEAD);
+    wifiManager.setCustomHeadElement(WM_RU_HEAD);
   }
-  wm.setConnectTimeout(15);
-  wm.setConnectRetries(3);
+  wifiManager.setConfigPortalBlocking(false);
+  wifiManager.setConfigPortalTimeout(0);
+  wifiManager.setConnectTimeout(10);
+  wifiManager.setConnectRetries(2);
 
-  wm.setAPCallback([](WiFiManager* m) {
+  wifiManager.setAPCallback([](WiFiManager* m) {
     bool ruAp = DisplayI18n::isRussian(appState.config.display_lang.c_str());
     displayService.showOLEDStatus({"\n", DisplayI18n::text(DisplayI18n::TextKey::WifiNotConnected, ruAp), "\n", DisplayI18n::text(DisplayI18n::TextKey::ConnectToWifi, ruAp), AP_SSID, "\n", DisplayI18n::text(DisplayI18n::TextKey::Password, ruAp), AP_PASS}, true);
   });
 
   displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Connecting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::SearchingWifi, ru)}, true);
 
-  if (wm.autoConnect(AP_SSID, AP_PASS)) {
-    // Shut down SoftAP left over from captive portal so lwIP routes DNS/HTTP cleanly via STA
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_STA);
-    WiFi.setAutoReconnect(true);
-    WiFi.setSleep(false);
-    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
-      if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
-        wifiGotIpPending.store(true);
-      }
-    });
-    delay(300);
-
-    String ipAddress = WiFi.localIP().toString();
-    String mac = WiFi.macAddress();
-    mac.replace(":", "");
-    String uniqueName = "tinytosh-" + mac.substring(8);
-    uniqueName.toLowerCase();
-
-    Serial.println("WiFi Connected!"); 
-    Serial.print("IP Address: "); 
-    Serial.println(ipAddress);
-
-    appState.config.device_id = uniqueName;
-    appState.config.ip_address = ipAddress;
-    displayService.showOLEDStatus({
-        DisplayI18n::text(DisplayI18n::TextKey::ConnectedToWifi, ru), 
-        "", 
-        "IP: " + ipAddress, 
-        String(DisplayI18n::text(DisplayI18n::TextKey::NamePrefix, ru)) + uniqueName, 
-        "", 
-        DisplayI18n::text(DisplayI18n::TextKey::Loading, ru)
-    }, true);
-
-    delay(3000); 
-
-    // 4. Initial Data Fetch (Synchronous)
-    updateAllData();
-
+  if (wifiManager.autoConnect(AP_SSID, AP_PASS)) {
+    wifiPortalActive = false;
+    startStaNetworking(true);
   } else {
-    Serial.println("Failed to connect and timed out. Staying in AP Mode.");
-    displayService.showOLEDStatus({"\n", DisplayI18n::text(DisplayI18n::TextKey::ConnectFailed, ru), "\n", DisplayI18n::text(DisplayI18n::TextKey::UseWebPanelWifi, ru)}, true);
+    wifiPortalActive = true;
+    Serial.println("WiFi not connected; running non-blocking setup portal while local OLED/USB/button stay active.");
+    displayService.jumpToFirstEnabledScreen(appState);
+    lastScreenSwitch = millis();
   }
-
-  // 5. Initialize Web Server
-  webServerService.setAppState(&appState);
-  webServerService.begin();
 }
 
 void loop() {
@@ -293,6 +319,15 @@ void loop() {
       }
     }
     otaImageConfirmed = true;
+  }
+
+  if (wifiPortalActive) {
+    wifiManager.process();
+    if (WiFi.status() == WL_CONNECTED) {
+      wifiManager.stopConfigPortal();
+      wifiPortalActive = false;
+      startStaNetworking(false);
+    }
   }
 
   if (wifiGotIpPending.exchange(false)) {
@@ -312,14 +347,23 @@ void loop() {
   }
 
   PcMonitorService::tickUsbReconnect();
-  webServerService.handleClient();
-  bambuService.loop();
+  if (webServerStarted) {
+    webServerService.handleClient();
+  }
+  if (!wifiPortalActive) {
+    bambuService.loop();
+  }
   hardwareService.tick();
 
   if (pcMonitorService.handleSerial(appState)) {
     Serial.println("Config updated via USB! Saving and scheduling background sync...");
     if (configManager.saveConfig(appState.config)) {
-      scheduleBackgroundResync();
+      Serial.println("SAVE_ACK:OK");
+      if (!wifiPortalActive) {
+        scheduleBackgroundResync();
+      }
+    } else {
+      Serial.println("SAVE_ACK:ERR");
     }
   }
 
@@ -339,8 +383,10 @@ void loop() {
   }
 
   // 2. Scheduled Data Refresh (Non-Blocking via FreeRTOS Task)
-  dataSyncService.applyPendingBackgroundResult(appState);
-  dataSyncService.maybeStartBackgroundSync(appState, nightModeService.isLatched());
+  if (!wifiPortalActive) {
+    dataSyncService.applyPendingBackgroundResult(appState);
+    dataSyncService.maybeStartBackgroundSync(appState, nightModeService.isLatched());
+  }
 
   if (statusOverlayActive && (millis() - statusOverlayStartedAt >= LONG_PRESS_BANNER_MS)) {
     statusOverlayActive = false;

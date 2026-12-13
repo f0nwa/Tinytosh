@@ -11,229 +11,325 @@ BambuService* BambuService::instance = nullptr;
 BambuService::BambuService()
     : config(nullptr),
       data(nullptr),
-      lastReconnectAttempt(0),
+      stateMutex(nullptr),
+      workerRunning(false),
+      configVersion(1),
+      cfgEnabled(false),
+      dataDirty(false),
+      hasVerifiedIp(false),
       lastMessageTime(0),
       mqttBufferAllocated(false),
-      consecutiveConnectFails(0),
-      pendingIpSave(false),
-      isScanning(false),
-      stopScanRequested(false),
-      hasScannedIp(false) {
-    scannedIp[0] = '\0';
-    scanSkipIp[0] = '\0';
+      activeIpWasDiscovered(false) {
     instance = this;
-}
-
-void BambuService::onConfigChanged() {
-    stopScanRequested.store(true);
-    hasScannedIp.store(false);
-    pendingIpSave = false;
-    consecutiveConnectFails = 0;
-    if (!isScanning.load()) {
-        scanSkipIp[0] = '\0';
-    }
-    lastReconnectAttempt = 0;
-    if (client.connected()) {
-        client.disconnect();
-    }
 }
 
 void BambuService::begin(Config* conf, BambuData* bData) {
     config = conf;
     data = bData;
+    if (!stateMutex) {
+        stateMutex = xSemaphoreCreateMutex();
+    }
     mqttBufferAllocated = false;
-    
-    espClient.setInsecure(); 
-    espClient.setHandshakeTimeout(BAMBU_TLS_TIMEOUT_SEC); 
-    
+
+    espClient.setInsecure();
+    espClient.setHandshakeTimeout(BAMBU_TLS_TIMEOUT_SEC);
+
     client.setClient(espClient);
     client.setCallback(BambuService::mqttCallbackStatic);
+
+    syncConfigSnapshot();
+}
+
+void BambuService::syncConfigSnapshot() {
+    if (!config || !stateMutex) return;
+    if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        bool nextEnabled = config->show_bambu && config->bambu_sn.length() > 0;
+        bool changed = (nextEnabled != cfgEnabled) ||
+                       (config->bambu_ip != cfgIp) ||
+                       (config->bambu_sn != cfgSn) ||
+                       (config->bambu_code != cfgCode) ||
+                       (config->device_id != cfgDeviceId);
+        if (changed) {
+            cfgEnabled = nextEnabled;
+            cfgIp = config->bambu_ip;
+            cfgSn = config->bambu_sn;
+            cfgCode = config->bambu_code;
+            cfgDeviceId = config->device_id;
+            hasVerifiedIp = false;
+            verifiedDiscoveredIp = "";
+            configVersion.fetch_add(1);
+        }
+        xSemaphoreGive(stateMutex);
+    }
+}
+
+void BambuService::onConfigChanged() {
+    syncConfigSnapshot();
+    configVersion.fetch_add(1);
 }
 
 void BambuService::loop() {
-    if (!config->show_bambu || config->bambu_sn == "") {
-        if (client.connected()) {
-            client.disconnect();
-            Serial.println("BambuService: Disconnected (Module disabled or missing credentials)");
+    if (!config || !data || !stateMutex) return;
+
+    syncConfigSnapshot();
+
+    bool shouldRun = config->show_bambu && config->bambu_sn.length() > 0;
+    if (shouldRun && !workerRunning.load()) {
+        workerRunning.store(true);
+        BaseType_t created = xTaskCreate(
+            BambuService::workerTask,
+            "BambuWorker",
+            BAMBU_WORKER_STACK_SIZE,
+            this,
+            1,
+            nullptr
+        );
+        if (created != pdPASS) {
+            workerRunning.store(false);
+            Serial.println("BambuService: Failed to start background worker task.");
         }
-        if (mqttBufferAllocated && client.setBufferSize(BAMBU_IDLE_BUFFER_SIZE)) {
-            mqttBufferAllocated = false;
-        }
-        return;
     }
 
-    if (hasScannedIp.exchange(false)) {
-        config->bambu_ip = String(scannedIp);
-        pendingIpSave = true;
-        consecutiveConnectFails = 0;
-        lastReconnectAttempt = millis() - BAMBU_RECONNECT_INTERVAL_MS + BAMBU_SCAN_COOLDOWN_MS;
+    String ipToSave;
+    if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(5)) == pdTRUE) {
+        if (dataDirty) {
+            *data = sharedData;
+            dataDirty = false;
+        }
+        if (hasVerifiedIp) {
+            ipToSave = verifiedDiscoveredIp;
+            hasVerifiedIp = false;
+        }
+        xSemaphoreGive(stateMutex);
     }
 
-    if (pendingIpSave && data->status != "SYNCING" && data->status.length() > 0) {
-        pendingIpSave = false;
+    if (ipToSave.length() > 0 && config->bambu_ip != ipToSave) {
+        config->bambu_ip = ipToSave;
         extern ConfigManager configManager;
         configManager.saveConfig(*config);
-        Serial.println("BambuService: Verified printer telemetry; saved discovered IP to NVS.");
-    }
-
-    if (client.connected() && data->status == "SYNCING" && lastMessageTime > 0 &&
-        (millis() - lastMessageTime > BAMBU_SYNCING_TIMEOUT_MS)) {
-        Serial.println("BambuService: No initial telemetry received in SYNCING state; reconnecting...");
-        client.disconnect();
-        lastMessageTime = 0;
-    }
-
-    if (data->status != "SYNCING" && lastMessageTime > 0 && (millis() - lastMessageTime > BAMBU_DATA_TIMEOUT_MS)) {
-        Serial.println("BambuService: Connection timed out. Resetting to SYNCING");
-        
-        data->status = "SYNCING";
-        data->progress = 0;
-        data->time_left = 0;
-        data->nozzle_temp = 0.0;
-        data->nozzle_target = 0.0;
-        data->bed_temp = 0.0;
-        data->bed_target = 0.0;
-        data->layer = 0;
-        data->total_layers = 0;
-        data->file_name = "None";
-        data->fan_part = 0;
-        data->fan_aux = 0;
-
-        if (client.connected()) {
-            client.disconnect();
-        }
-    }
-
-    if (client.connected()) {
-        client.loop();
-        return;
-    }
-
-    if (millis() - lastReconnectAttempt > BAMBU_RECONNECT_INTERVAL_MS || lastReconnectAttempt == 0) {
-        lastReconnectAttempt = millis();
-
-        if (isScanning.load()) return; 
-
-        if (config->bambu_ip != "") {
-            WiFiClient probeClient;
-            if (!probeClient.connect(config->bambu_ip.c_str(), BAMBU_MQTT_PORT, BAMBU_PROBE_KNOWN_IP_MS)) {
-                Serial.println("BambuService: Printer offline at saved IP (" + config->bambu_ip + ").");
-                startScannerSafely();
-                return;
-            }
-            probeClient.stop(); 
-
-            if (!mqttBufferAllocated) {
-                if (!client.setBufferSize(BAMBU_BUFFER_SIZE)) {
-                    Serial.println("BambuService: Failed to allocate MQTT buffer.");
-                    return;
-                }
-                mqttBufferAllocated = true;
-            }
-
-            Serial.println("BambuService: Printer answered at " + config->bambu_ip + "! Negotiating TLS...");
-            client.setServer(config->bambu_ip.c_str(), BAMBU_MQTT_PORT);
-
-            String clientId = "Tinytosh-" + (config->device_id.length() > 0 ? config->device_id : String((uint32_t)ESP.getEfuseMac(), HEX));
-            if (client.connect(clientId.c_str(), "bblp", config->bambu_code.c_str())) {
-                Serial.println("BambuService: Connected!");
-                consecutiveConnectFails = 0;
-                lastMessageTime = millis(); 
-
-                String topic = "device/" + config->bambu_sn + "/report";
-                client.subscribe(topic.c_str());
-
-                String reqTopic = "device/" + config->bambu_sn + "/request";
-                String payload = "{\"pushing\": {\"sequence_id\": \"1\", \"command\": \"pushall\"}}";
-                client.publish(reqTopic.c_str(), payload.c_str());
-                
-            } else {
-                consecutiveConnectFails++;
-                Serial.print("BambuService: TLS Connect failed, rc=");
-                Serial.println(client.state());
-                if (consecutiveConnectFails >= BAMBU_MAX_CONNECT_FAILS) {
-                    Serial.println("BambuService: Repeated MQTT failures on saved IP; scanning subnet for another host...");
-                    strncpy(scanSkipIp, config->bambu_ip.c_str(), sizeof(scanSkipIp) - 1);
-                    scanSkipIp[sizeof(scanSkipIp) - 1] = '\0';
-                    consecutiveConnectFails = 0;
-                    pendingIpSave = false;
-                    startScannerSafely();
-                }
-            }
-        } else {
-            Serial.println("BambuService: No saved IP.");
-            startScannerSafely();
-        }
+        Serial.println("BambuService: Verified printer telemetry; saved discovered IP to NVS (" + ipToSave + ").");
+        syncConfigSnapshot();
     }
 }
 
-void BambuService::startScannerSafely() {
-    if (isScanning.load()) return;
-
-    if (WiFi.status() == WL_CONNECTED) {
-        String localIp = WiFi.localIP().toString();
-        if (localIp != "0.0.0.0" && localIp != "(IP unset)") {
-            int lastDot = localIp.lastIndexOf('.');
-            if (lastDot > 0) {
-                scanBaseIp = localIp.substring(0, lastDot + 1);
-                stopScanRequested.store(false);
-                isScanning.store(true);
-                Serial.println("BambuService: Starting background scanner on subnet " + scanBaseIp + "x");
-                
-                BaseType_t created = xTaskCreate(
-                    BambuService::scanNetworkTask, 
-                    "BambuScanner", 
-                    4096, 
-                    this, 
-                    1, 
-                    nullptr
-                );
-                if (created != pdPASS) {
-                    isScanning.store(false);
-                    Serial.println("BambuService: Failed to start background scanner task.");
-                }
-                return;
-            }
-        }
-    }
-    Serial.println("BambuService: Cannot scan right now. Waiting for stable WiFi IP.");
+void BambuService::resetWorkerData() {
+    workerData.status = "SYNCING";
+    workerData.progress = 0;
+    workerData.time_left = 0;
+    workerData.nozzle_temp = 0.0f;
+    workerData.nozzle_target = 0.0f;
+    workerData.bed_temp = 0.0f;
+    workerData.bed_target = 0.0f;
+    workerData.layer = 0;
+    workerData.total_layers = 0;
+    workerData.file_name = "None";
+    workerData.fan_part = 0;
+    workerData.fan_aux = 0;
+    publishWorkerData();
 }
 
-void BambuService::scanNetworkTask(void* parameter) {
-    BambuService* service = (BambuService*)parameter;
-    String baseIp = service->scanBaseIp;
-    String skipIp = String(service->scanSkipIp);
-    bool found = false;
+void BambuService::publishWorkerData() {
+    if (!stateMutex) return;
+    if (xSemaphoreTake(stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+        sharedData = workerData;
+        dataDirty = true;
+        if (activeIpWasDiscovered && workerData.status != "SYNCING" && workerData.status.length() > 0 && activeIp.length() > 0) {
+            verifiedDiscoveredIp = activeIp;
+            hasVerifiedIp = true;
+            activeIpWasDiscovered = false;
+        }
+        xSemaphoreGive(stateMutex);
+    }
+}
+
+bool BambuService::scanSubnet(const String& skipIp, uint32_t expectedVersion, String& foundIp) {
+    if (WiFi.status() != WL_CONNECTED) return false;
+    String localIp = WiFi.localIP().toString();
+    if (localIp == "0.0.0.0" || localIp == "(IP unset)") return false;
+    int lastDot = localIp.lastIndexOf('.');
+    if (lastDot <= 0) return false;
+
+    String baseIp = localIp.substring(0, lastDot + 1);
+    Serial.println("BambuService: Scanning subnet " + baseIp + "x for port 8883...");
 
     for (int i = 1; i <= 254; i++) {
-        if (service->stopScanRequested.load()) break;
+        if (configVersion.load() != expectedVersion || WiFi.status() != WL_CONNECTED) {
+            return false;
+        }
 
         String testIp = baseIp + String(i);
         if (skipIp.length() > 0 && testIp == skipIp) {
             continue;
         }
-        if (i % 50 == 0) Serial.println("BambuService: Scanning network... (" + testIp + ")");
 
         WiFiClient probeClient;
         if (probeClient.connect(testIp.c_str(), BAMBU_MQTT_PORT, BAMBU_PROBE_SCAN_MS)) {
             probeClient.stop();
-            if (service->stopScanRequested.load()) break;
-            Serial.println("BambuService: 🎉 Candidate port 8883 found at " + testIp);
-            strncpy(service->scannedIp, testIp.c_str(), sizeof(service->scannedIp) - 1);
-            service->scannedIp[sizeof(service->scannedIp) - 1] = '\0';
-            service->hasScannedIp.store(true);
-            found = true;
-            break;
+            foundIp = testIp;
+            Serial.println("BambuService: Candidate port 8883 found at " + testIp);
+            return true;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(BAMBU_SCAN_YIELD_MS)); 
+        vTaskDelay(pdMS_TO_TICKS(BAMBU_SCAN_YIELD_MS));
     }
 
-    if (!found && !service->stopScanRequested.load()) {
-        Serial.println("BambuService: Scan complete. Printer not found on network.");
+    Serial.println("BambuService: Subnet scan complete. Printer not found.");
+    return false;
+}
+
+void BambuService::workerTask(void* parameter) {
+    BambuService* svc = static_cast<BambuService*>(parameter);
+    uint32_t appliedVersion = 0;
+    bool localEnabled = false;
+    String localSn;
+    String localCode;
+    String localDeviceId;
+    String skipIp;
+    int consecutiveFails = 0;
+    unsigned long backoffMs = BAMBU_BASE_RECONNECT_MS;
+    unsigned long nextAttemptAt = 0;
+
+    while (true) {
+        uint32_t curVersion = svc->configVersion.load();
+        if (curVersion != appliedVersion) {
+            if (xSemaphoreTake(svc->stateMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                localEnabled = svc->cfgEnabled;
+                svc->activeIp = svc->cfgIp;
+                svc->activeIpWasDiscovered = false;
+                localSn = svc->cfgSn;
+                localCode = svc->cfgCode;
+                localDeviceId = svc->cfgDeviceId;
+                appliedVersion = curVersion;
+                xSemaphoreGive(svc->stateMutex);
+            }
+            if (svc->client.connected()) {
+                svc->client.disconnect();
+            }
+            skipIp = "";
+            consecutiveFails = 0;
+            backoffMs = BAMBU_BASE_RECONNECT_MS;
+            nextAttemptAt = 0;
+            svc->lastMessageTime = 0;
+
+            if (!localEnabled) {
+                if (svc->mqttBufferAllocated && svc->client.setBufferSize(BAMBU_IDLE_BUFFER_SIZE)) {
+                    svc->mqttBufferAllocated = false;
+                }
+                break;
+            }
+        }
+
+        if (WiFi.status() != WL_CONNECTED) {
+            if (svc->client.connected()) {
+                svc->client.disconnect();
+            }
+            vTaskDelay(pdMS_TO_TICKS(250));
+            continue;
+        }
+
+        if (svc->client.connected()) {
+            svc->client.loop();
+
+            if (svc->workerData.status == "SYNCING" && svc->lastMessageTime > 0 &&
+                (millis() - svc->lastMessageTime > BAMBU_SYNCING_TIMEOUT_MS)) {
+                Serial.println("BambuService: No initial telemetry in SYNCING; reconnecting...");
+                svc->client.disconnect();
+                svc->lastMessageTime = 0;
+                nextAttemptAt = millis() + 3000;
+            } else if (svc->workerData.status != "SYNCING" && svc->lastMessageTime > 0 &&
+                       (millis() - svc->lastMessageTime > BAMBU_DATA_TIMEOUT_MS)) {
+                Serial.println("BambuService: Telemetry timed out; resetting to SYNCING.");
+                svc->resetWorkerData();
+                svc->client.disconnect();
+                svc->lastMessageTime = 0;
+                nextAttemptAt = millis() + 3000;
+            }
+
+            vTaskDelay(pdMS_TO_TICKS(50));
+            continue;
+        }
+
+        if (nextAttemptAt != 0 && static_cast<long>(millis() - nextAttemptAt) < 0) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+
+        if (svc->activeIp.length() == 0) {
+            String found;
+            if (svc->scanSubnet(skipIp, appliedVersion, found)) {
+                svc->activeIp = found;
+                svc->activeIpWasDiscovered = true;
+                consecutiveFails = 0;
+                nextAttemptAt = millis() + 500;
+            } else {
+                nextAttemptAt = millis() + backoffMs;
+                backoffMs = min(backoffMs * 2, BAMBU_MAX_RECONNECT_MS);
+            }
+            continue;
+        }
+
+        WiFiClient probeClient;
+        if (!probeClient.connect(svc->activeIp.c_str(), BAMBU_MQTT_PORT, BAMBU_PROBE_KNOWN_IP_MS)) {
+            Serial.println("BambuService: Printer offline at " + svc->activeIp);
+            String found;
+            if (svc->scanSubnet(svc->activeIp, appliedVersion, found)) {
+                svc->activeIp = found;
+                svc->activeIpWasDiscovered = true;
+                consecutiveFails = 0;
+                nextAttemptAt = millis() + 500;
+            } else {
+                nextAttemptAt = millis() + backoffMs;
+                backoffMs = min(backoffMs * 2, BAMBU_MAX_RECONNECT_MS);
+            }
+            continue;
+        }
+        probeClient.stop();
+
+        if (!svc->mqttBufferAllocated) {
+            if (!svc->client.setBufferSize(BAMBU_BUFFER_SIZE)) {
+                Serial.println("BambuService: Failed to allocate MQTT buffer.");
+                nextAttemptAt = millis() + backoffMs;
+                backoffMs = min(backoffMs * 2, BAMBU_MAX_RECONNECT_MS);
+                continue;
+            }
+            svc->mqttBufferAllocated = true;
+        }
+
+        Serial.println("BambuService: Connecting TLS/MQTT to " + svc->activeIp + "...");
+        svc->client.setServer(svc->activeIp.c_str(), BAMBU_MQTT_PORT);
+        String clientId = "Tinytosh-" + (localDeviceId.length() > 0 ? localDeviceId : String((uint32_t)ESP.getEfuseMac(), HEX));
+
+        if (svc->client.connect(clientId.c_str(), "bblp", localCode.c_str())) {
+            Serial.println("BambuService: Connected!");
+            consecutiveFails = 0;
+            backoffMs = BAMBU_BASE_RECONNECT_MS;
+            svc->lastMessageTime = millis();
+
+            String topic = "device/" + localSn + "/report";
+            svc->client.subscribe(topic.c_str());
+
+            String reqTopic = "device/" + localSn + "/request";
+            svc->client.publish(reqTopic.c_str(), "{\"pushing\": {\"sequence_id\": \"1\", \"command\": \"pushall\"}}");
+        } else {
+            consecutiveFails++;
+            Serial.printf("BambuService: TLS/MQTT connect failed, rc=%d (attempt %d)\n", svc->client.state(), consecutiveFails);
+            if (consecutiveFails >= BAMBU_MAX_CONNECT_FAILS) {
+                skipIp = svc->activeIp;
+                consecutiveFails = 0;
+                String found;
+                if (svc->scanSubnet(skipIp, appliedVersion, found)) {
+                    svc->activeIp = found;
+                    svc->activeIpWasDiscovered = true;
+                    nextAttemptAt = millis() + 500;
+                    continue;
+                }
+            }
+            nextAttemptAt = millis() + backoffMs;
+            backoffMs = min(backoffMs * 2, BAMBU_MAX_RECONNECT_MS);
+        }
     }
-    
-    service->isScanning.store(false);
+
+    svc->workerRunning.store(false);
     vTaskDelete(NULL);
 }
 
@@ -272,33 +368,34 @@ void BambuService::mqttCallback(char* topic, byte* payload, unsigned int length)
     }
 
     // Non-print keepalive frames only extend active sessions, not SYNCING timeout
-    if (data->status != "SYNCING") {
+    if (workerData.status != "SYNCING") {
         lastMessageTime = millis();
     }
 
     if (doc.containsKey("print")) {
         lastMessageTime = millis();
         JsonObject printData = doc["print"];
-        
-        if (!printData["gcode_state"].isNull()) data->status = printData["gcode_state"].as<String>();
-        if (!printData["mc_percent"].isNull()) data->progress = printData["mc_percent"].as<int>();
-        if (!printData["mc_remaining_time"].isNull()) data->time_left = printData["mc_remaining_time"].as<int>();
-        
-        if (!printData["nozzle_temper"].isNull()) data->nozzle_temp = printData["nozzle_temper"].as<float>();
-        if (!printData["nozzle_target_temper"].isNull()) data->nozzle_target = printData["nozzle_target_temper"].as<float>();
-        if (!printData["bed_temper"].isNull()) data->bed_temp = printData["bed_temper"].as<float>();
-        if (!printData["bed_target_temper"].isNull()) data->bed_target = printData["bed_target_temper"].as<float>();
-        
-        if (!printData["layer_num"].isNull()) data->layer = printData["layer_num"].as<int>();
-        if (!printData["total_layer_num"].isNull()) data->total_layers = printData["total_layer_num"].as<int>();
-        if (!printData["subtask_name"].isNull()) data->file_name = printData["subtask_name"].as<String>();
-        
+
+        if (!printData["gcode_state"].isNull()) workerData.status = printData["gcode_state"].as<String>();
+        if (!printData["mc_percent"].isNull()) workerData.progress = printData["mc_percent"].as<int>();
+        if (!printData["mc_remaining_time"].isNull()) workerData.time_left = printData["mc_remaining_time"].as<int>();
+
+        if (!printData["nozzle_temper"].isNull()) workerData.nozzle_temp = printData["nozzle_temper"].as<float>();
+        if (!printData["nozzle_target_temper"].isNull()) workerData.nozzle_target = printData["nozzle_target_temper"].as<float>();
+        if (!printData["bed_temper"].isNull()) workerData.bed_temp = printData["bed_temper"].as<float>();
+        if (!printData["bed_target_temper"].isNull()) workerData.bed_target = printData["bed_target_temper"].as<float>();
+
+        if (!printData["layer_num"].isNull()) workerData.layer = printData["layer_num"].as<int>();
+        if (!printData["total_layer_num"].isNull()) workerData.total_layers = printData["total_layer_num"].as<int>();
+        if (!printData["subtask_name"].isNull()) workerData.file_name = printData["subtask_name"].as<String>();
+
         if (!printData["cooling_fan_speed"].isNull()) {
-            data->fan_part = map(printData["cooling_fan_speed"].as<int>(), 0, 15, 0, 100);
+            workerData.fan_part = map(printData["cooling_fan_speed"].as<int>(), 0, 15, 0, 100);
         }
         if (!printData["big_fan1_speed"].isNull()) {
-            data->fan_aux = map(printData["big_fan1_speed"].as<int>(), 0, 15, 0, 100);
+            workerData.fan_aux = map(printData["big_fan1_speed"].as<int>(), 0, 15, 0, 100);
         }
 
+        publishWorkerData();
     }
 }
