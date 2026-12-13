@@ -2866,9 +2866,9 @@ void setup() {
     button.attachClick(handleSingleClick);
     button.attachDoubleClick(handleDoubleClick);
     button.attachLongPressStart(handleLongPress);
-    button.setDebounceTicks(50);
-    button.setClickTicks(150);
-    button.setPressTicks(500);
+    button.setDebounceMs(50);
+    button.setClickMs(150);
+    button.setPressMs(500);
     button.reset();
 
     jumpToFirstEnabledScreen(appState);

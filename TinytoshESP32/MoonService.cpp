@@ -3,6 +3,7 @@
 #include <HTTPClient.h>
 #include <time.h>
 
+#include "DaylightRequest.h"
 #include "MoonResponse.h"
 
 MoonService::MoonService() {}
@@ -10,16 +11,16 @@ MoonService::MoonService() {}
 bool MoonService::fetchMoon(const Config& config, MoonData& data) {
   const time_t now = time(nullptr);
   struct tm timeinfo;
-  if (!localtime_r(&now, &timeinfo)) return false;
+  if (!localtime_r(&now, &timeinfo) || timeinfo.tm_year < 120) return false;
 
   char dateBuf[16];
   strftime(dateBuf, sizeof(dateBuf), "%Y-%m-%d", &timeinfo);
 
-  String timezone = config.timezone.isEmpty() ? String("Etc/UTC") : config.timezone;
-  timezone.replace("+", "%2B");  // IANA names such as Etc/GMT+5 contain a plus sign.
+  const char* rawTz = config.timezone.isEmpty() ? "Etc/UTC" : config.timezone.c_str();
+  const std::string encodedTz = DaylightRequest::encodeTimezoneParam(rawTz);
   const String url = String(MOON_API_BASE) + "?date=" + dateBuf +
       "&lat=" + String(config.latitude, 4) + "&lng=" + String(config.longitude, 4) +
-      "&tz=" + timezone;
+      "&tz=" + String(encodedTz.c_str());
 
   Serial.println("MoonService: Fetching moon data from Sunrise-Sunset.org -> " + url);
 

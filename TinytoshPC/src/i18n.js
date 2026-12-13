@@ -16,6 +16,11 @@ const RU = {
   "Attempting connection...": "Попытка подключения…",
   "Connection established - waiting for configuration data...": "Подключение установлено — ожидание настроек…",
   "🔍 Scanning for devices...": "🔍 Поиск устройств…",
+  "⏳ Connection lost, scanning...": "⏳ Связь потеряна, поиск…",
+  "⚠️ Waiting for device data...": "⚠️ Ожидание данных устройства…",
+  "❌ Device already paired": "❌ Устройство уже сопряжено",
+  "AQI Index": "Индекс AQI",
+  "No holiday data": "Нет данных о праздниках",
   "⏸️ Disconnected": "⏸️ Отключено",
   "🔌 Connected via USB": "🔌 Подключено по USB",
   "📶 Connected via WiFi": "📶 Подключено по Wi-Fi",
@@ -208,7 +213,7 @@ const RU = {
   "Velocity": "Скорость",
   "Distance": "Дистанция",
   "Route": "Маршрут",
-  "Track": "Курс / трек",
+  "Track": "Трек",
   "Track (°)": "Курс (°)",
   "Type": "Тип",
   "None": "Нет",
@@ -292,7 +297,6 @@ const RU = {
   "IDLE": "ОЖИДАНИЕ",
   "RUNNING": "ПЕЧАТЬ",
   "PRINTING": "ПЕЧАТЬ",
-  "PAUSE": "ПАУЗА",
   "FINISH": "ГОТОВО",
   "FINISHED": "ГОТОВО",
   "FAILED": "ОШИБКА",
@@ -339,6 +343,7 @@ export function t(enText) {
   if (enText.startsWith("WiFi: ")) return "Wi-Fi: " + enText.slice(6);
   if (enText.startsWith("⚪ Connecting to USB (")) return "⚪ Подключение по USB (" + enText.slice(22);
   if (enText.startsWith("⚪ Connecting to Wi-Fi (")) return "⚪ Подключение по Wi-Fi (" + enText.slice(24);
+  if (enText.startsWith("⚪ Connecting to ")) return "⚪ Подключение к " + t(enText.slice(17));
   if (enText.startsWith("⏳ Reconnecting (")) return "⏳ Переподключение (" + enText.slice(16);
   if (/^\d+h \d+m$/.test(enText)) return enText.replace("h", "ч").replace("m", "м");
   if (enText.endsWith(" km/h")) return enText.slice(0, -5) + " км/ч";

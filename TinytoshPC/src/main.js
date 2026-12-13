@@ -60,7 +60,7 @@ const topStocks = [
   ["Snowflake Inc.", "SNOW"], ["CrowdStrike", "CRWD"], ["Palo Alto Networks", "PANW"],
   ["Fortinet", "FTNT"], ["Palantir Tech", "PLTR"], ["Datadog Inc.", "DDOG"],
   ["JPMorgan Chase", "JPM"], ["Visa Inc.", "V"], ["Mastercard Inc.", "MA"],
-  ["Bank of America", "BAC"], ["Berkshire Hathaway", "BRK.B"], ["Wells Fargo", "WFC"],
+  ["Bank of America", "BAC"], ["Berkshire Hathaway", "BRK-B"], ["Wells Fargo", "WFC"],
   ["Goldman Sachs", "GS"], ["Morgan Stanley", "MS"], ["American Express", "AXP"],
   ["PayPal Holdings", "PYPL"], ["Block Inc. (Square)", "SQ"], ["Coinbase Global", "COIN"],
   ["MicroStrategy", "MSTR"], ["Walmart Inc.", "WMT"], ["Costco Wholesale", "COST"],
@@ -211,7 +211,7 @@ const allCurrencies = [
   ["syp", "Syrian Pound"], ["szl", "Swazi Lilangeni"], ["thb", "Thai Baht"],
   ["tjs", "Tajikistani Somoni"], ["tmt", "Turkmenistani Manat"], ["tnd", "Tunisian Dinar"],
   ["top", "Tongan Pa'anga"], ["try", "Turkish Lira"], ["ttd", "Trinidad and Tobago Dollar"],
-  ["twd", "New Taiwan Dollar"], ["tzs", "T Tanzanian Shilling"], ["uah", "Ukrainian Hryvnia"],
+  ["twd", "New Taiwan Dollar"], ["tzs", "Tanzanian Shilling"], ["uah", "Ukrainian Hryvnia"],
   ["ugx", "Ugandan Shilling"], ["usd", "US Dollar"], ["uyu", "Uruguayan Peso"],
   ["uzs", "Uzbekistan Som"], ["ves", "Venezuelan Bolívar"], ["vnd", "Vietnamese Dong"],
   ["vuv", "Vanuatu Vatu"], ["wst", "Samoan Tala"], ["xaf", "CFA Franc BEAC"],
@@ -253,6 +253,7 @@ let isConnecting = false;
 let connectedTo = "";
 let isConfigLoaded = false;
 let formDirty = false;
+let formDeviceId = "";
 let currentDeviceId = "";
 let currentDeviceIp = "";
 let statusLockUntil = 0;
@@ -267,16 +268,24 @@ function applyLiveTheme() {
     root.style.setProperty('--base-text', document.getElementById('theme_text').value);
 }
 
+const SAFE_GPIO_PINS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 21];
+
+function escapeHtml(v) {
+    return String(v === undefined || v === null ? "" : v).replace(/[&<>"']/g, m => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[m]));
+}
+
 function populateDropdowns() {
     const hwPins = document.querySelectorAll('.hw-pin');
     if (hwPins) {
         hwPins.forEach(select => {
-            for (let i = 0; i <= 21; i++) {
+            SAFE_GPIO_PINS.forEach(i => {
                 let opt = document.createElement("option");
                 opt.value = i;
                 opt.text = "GPIO " + i;
                 select.add(opt);
-            }
+            });
             select.addEventListener('change', updatePinSelects);
         });
     }
@@ -288,42 +297,6 @@ function populateDropdowns() {
             opt.value = c[0];
             opt.text = c[1];
             countrySelect.add(opt);
-        });
-    }
-
-    const stockSelect = document.querySelector('select[name="stock_symbol"]');
-    if (stockSelect) {
-        topStocks.forEach(s => {
-            let opt = document.createElement("option");
-            opt.value = s[1];
-            opt.text = s[0] + " - " + s[1];
-            stockSelect.add(opt);
-        });
-    }
-    
-    const cryptoSelect = document.querySelector('select[name="crypto_id"]');
-    if (cryptoSelect) {
-        topCoins.forEach(c => {
-            let opt = document.createElement("option");
-            opt.value = c[0];
-            opt.text = c[1];
-            cryptoSelect.add(opt);
-        });
-    }
-    
-    const baseSelect = document.querySelector('select[name="currency_base"]');
-    const targetSelect = document.querySelector('select[name="currency_target"]');
-    if (baseSelect && targetSelect) {
-        allCurrencies.forEach(c => {
-            let opt1 = document.createElement("option");
-            opt1.value = c[0];
-            opt1.text = c[0].toUpperCase() + " - " + c[1];
-            baseSelect.add(opt1);
-            
-            let opt2 = document.createElement("option");
-            opt2.value = c[0];
-            opt2.text = c[0].toUpperCase() + " - " + c[1];
-            targetSelect.add(opt2);
         });
     }
 
@@ -463,6 +436,10 @@ async function updateStats() {
 
 function handleDisconnectUI() {
     isConfigLoaded = false;
+    formDirty = false;
+    formDeviceId = "";
+    currentDeviceId = "";
+    currentDeviceIp = "";
     const wrap = document.getElementById("config-wrapper");
     const ph = document.getElementById("config-placeholder");
     if(wrap) wrap.classList.add("hidden");
@@ -474,7 +451,14 @@ function handleDisconnectUI() {
     const logsPanel = document.getElementById("logs-panel");
     if (logsPanel) logsPanel.classList.add("hidden");
     const logContainer = document.getElementById("log-container");
-    if (logContainer) logContainer.innerHTML = "";
+    if (logContainer) {
+        logContainer.innerHTML = "";
+        logContainer.classList.add("hidden");
+    }
+    isLoggingPaused = true;
+    const toggleLogsBtn = document.getElementById("toggle-logs-btn");
+    if (toggleLogsBtn) toggleLogsBtn.innerText = t("START");
+    invoke("toggle_logging", { enable: false }).catch(() => {});
 }
 
 async function loadPorts() {
@@ -827,21 +811,40 @@ function updateLiveHeader() {
 }
 
 async function fetchDeviceData() {
+    const expectedConn = connectedTo;
+    if (!isConnected) return;
     try {
         const jsonStr = await invoke("fetch_device_data");
+        if (!isConnected || connectedTo !== expectedConn) return;
         const d = JSON.parse(jsonStr);
 
         const set = (id, val, html=false) => { const el = document.getElementById(id); if(el && val !== undefined) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };
-        const setVal = (name, val) => { const el = document.querySelector('[name="'+name+'"]'); if(el && document.activeElement !== el && val !== undefined) el.value = val; };
+        const setVal = (name, val) => {
+            const el = document.querySelector('[name="'+name+'"]');
+            if (el && document.activeElement !== el && val !== undefined) {
+                if (el.tagName === 'SELECT' && val !== '' && !Array.from(el.options).some(o => o.value === String(val))) {
+                    const opt = document.createElement('option');
+                    opt.value = String(val);
+                    opt.text = el.classList.contains('hw-pin') ? ("GPIO " + val) : String(val);
+                    el.add(opt);
+                }
+                el.value = val;
+            }
+        };
         const setCb = (id, val, byName=false) => {
             const el = byName ? document.querySelector('[name="'+id+'"]') : document.getElementById(id);
             if(el) el.checked = (val == 1 || val === true || val === "1" || val === "true");
         };
-        const setRadio = (name, val) => { const el = document.querySelector('[name="'+name+'"][value="'+val+'"]'); if(el) el.checked = true; };
+        const setRadio = (name, val) => {
+            document.querySelectorAll('[name="'+name+'"]').forEach(el => {
+                if (el.value === String(val)) el.checked = true;
+            });
+        };
 
         const netCfg = d.config && d.config.network;
+        const incomingDeviceId = (netCfg && netCfg.device_id !== undefined) ? String(netCfg.device_id).trim() : "";
         if (netCfg && netCfg.device_id !== undefined) {
-          currentDeviceId = netCfg.device_id;
+          currentDeviceId = incomingDeviceId;
         }
         if (netCfg && netCfg.ip_address !== undefined) {
           currentDeviceIp = netCfg.ip_address;
@@ -850,8 +853,17 @@ async function fetchDeviceData() {
           loadPorts();
         }
 
-        if (d.config !== undefined && !formDirty) {
+        const deviceChangedUnderForm = Boolean(
+            formDeviceId && incomingDeviceId && formDeviceId.toLowerCase() !== incomingDeviceId.toLowerCase()
+        );
+        if (deviceChangedUnderForm) {
+            formDirty = false;
+        }
+
+        if (d.config !== undefined && (!formDirty || deviceChangedUnderForm)) {
             const c = d.config;
+            const shouldSyncUiLang = !isConfigLoaded || deviceChangedUnderForm;
+            formDeviceId = incomingDeviceId;
             isConfigLoaded = true;
             const wrap = document.getElementById("config-wrapper");
             const ph = document.getElementById("config-placeholder");
@@ -873,7 +885,9 @@ async function fetchDeviceData() {
             setVal('refresh_min', c.general.refresh_min);
             setVal('ui_lang', c.general.ui_lang || 'en');
             setVal('display_lang', c.general.display_lang || 'en');
-            applyUiLanguage(c.general.ui_lang || 'en');
+            if (shouldSyncUiLang && c.general.ui_lang) {
+                applyUiLanguage(c.general.ui_lang);
+            }
             setCb('autoCycle', c.screens.auto_cycle);
             setVal('screen_int', c.screens.interval_sec);
             setRadio('time_format', c.general.time_format);
@@ -1027,7 +1041,7 @@ async function fetchDeviceData() {
         const cfgTz = d.config && d.config.general && d.config.general.timezone;
         set('preview-tz', cfgTz || document.querySelector('select[name="timezone"]')?.value || "--");
         if (st.calendar && st.calendar.count !== undefined) {
-            set('preview-hol', st.calendar.count > 0 ? st.calendar.count : 'No holiday data');
+            set('preview-hol', st.calendar.count > 0 ? st.calendar.count : t('No holiday data'));
         }
 
         updateLiveHeader();
@@ -1055,7 +1069,7 @@ async function fetchDeviceData() {
 
             set('value-aqi', st.aqi.index);
             const aqiLabel = document.querySelector('#value-aqi + .tile-label'); if(aqiLabel) aqiLabel.innerText = t(st.aqi.status) + ' ' + t('Index');
-            Object.keys(aqiUnitMap).forEach(k => { const raw = st.aqi[k]; if (raw !== undefined && raw !== 'nan') set('value-'+k, raw + aqiUnitMap[k], true); });
+            Object.keys(aqiUnitMap).forEach(k => { const raw = st.aqi[k]; if (raw !== undefined && raw !== 'nan') set('value-'+k, escapeHtml(raw) + aqiUnitMap[k], true); });
             set('aqi-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
             let nd = document.getElementById('aqi-no-data'); if(nd) nd.style.display = 'block';
@@ -1069,7 +1083,7 @@ async function fetchDeviceData() {
             set('val-sunrise', st.daylight.sunrise);
             set('val-sunset', st.daylight.sunset);
             set('val-noon', st.daylight.solar_noon);
-            set('val-length', st.daylight.day_length);
+            set('val-length', t(st.daylight.day_length));
         } else {
             let nd = document.getElementById('daylight-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('daylight-grid'); if(gr) gr.classList.add('hidden');
@@ -1093,9 +1107,9 @@ async function fetchDeviceData() {
             let gr = document.getElementById('iss-grid'); if(gr) gr.classList.remove('hidden');
 
             set('val-iss-over', st.iss.over || '--');
-            set('val-iss-alt', st.iss.altitude);
-            set('val-iss-speed', st.iss.velocity);
-            set('val-iss-dist', st.iss.distance);
+            set('val-iss-alt', t(st.iss.altitude));
+            set('val-iss-speed', t(st.iss.velocity));
+            set('val-iss-dist', t(st.iss.distance));
         } else {
             let nd = document.getElementById('iss-no-data'); if(nd) nd.style.display = 'block';
             let gr = document.getElementById('iss-grid'); if(gr) gr.classList.add('hidden');
@@ -1131,8 +1145,8 @@ async function fetchDeviceData() {
             let gr = document.getElementById('stock-grid'); if(gr) gr.classList.remove('hidden');
             let pStr = "", cStr = "";
             st.stocks.data.forEach(s => {
-                pStr += s.symbol + ": $" + s.price + "<br>";
-                cStr += (parseFloat(s.change) >= 0 ? "+" : "") + s.change + "%<br>";
+                pStr += escapeHtml(s.symbol) + ": $" + escapeHtml(s.price) + "<br>";
+                cStr += (parseFloat(s.change) >= 0 ? "+" : "") + escapeHtml(s.change) + "%<br>";
             });
             set('stock-price', pStr, true); set('stock-change', cStr, true); set('stock-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
@@ -1145,8 +1159,8 @@ async function fetchDeviceData() {
             let gr = document.getElementById('crypto-grid'); if(gr) gr.classList.remove('hidden');
             let pStr = "", cStr = "";
             st.crypto.data.forEach(s => {
-                pStr += s.symbol + ": $" + s.price + "<br>";
-                cStr += (parseFloat(s.change) >= 0 ? "+" : "") + s.change + "%<br>";
+                pStr += escapeHtml(s.symbol) + ": $" + escapeHtml(s.price) + "<br>";
+                cStr += (parseFloat(s.change) >= 0 ? "+" : "") + escapeHtml(s.change) + "%<br>";
             });
             set('crypto-price', pStr, true); set('crypto-change', cStr, true); set('crypto-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
@@ -1159,8 +1173,8 @@ async function fetchDeviceData() {
             let gr = document.getElementById('currency-grid'); if(gr) gr.classList.remove('hidden');
             let bStr = "", tStr = "";
             st.currency.data.forEach(s => {
-                bStr += s.base_text + "<br>";
-                tStr += s.target_text + "<br>";
+                bStr += escapeHtml(s.base_text) + "<br>";
+                tStr += escapeHtml(s.target_text) + "<br>";
             });
             set('currency-base-val', bStr, true); set('currency-target-val', tStr, true); set('currency-upd', t('Last Update: ' + (st.weather ? st.weather.update_time : '')));
         } else {
@@ -1204,8 +1218,8 @@ async function fetchDeviceData() {
             let gr = document.getElementById('bambu-grid'); if(gr) gr.classList.remove('hidden');
 
             set('bambu-status', t(st.printer.status));
-            set('bambu-prog', st.printer.progress + '% | ' + st.printer.time + t('m') + '<br><span style="font-size:0.9rem">' + t('Layer:') + ' ' + st.printer.layer + '/' + st.printer.total_layers + '</span>', true);
-            set('bambu-temps', t('Nozzle:') + ' ' + parseFloat(st.printer.nozzle).toFixed(1) + '/' + parseFloat(st.printer.nozzle_target).toFixed(1) + '<br>' + t('Bed:') + ' ' + parseFloat(st.printer.bed).toFixed(1) + '/' + parseFloat(st.printer.bed_target).toFixed(1), true);
+            set('bambu-prog', escapeHtml(st.printer.progress) + '% | ' + escapeHtml(st.printer.time) + escapeHtml(t('m')) + '<br><span style="font-size:0.9rem">' + escapeHtml(t('Layer:')) + ' ' + escapeHtml(st.printer.layer) + '/' + escapeHtml(st.printer.total_layers) + '</span>', true);
+            set('bambu-temps', escapeHtml(t('Nozzle:')) + ' ' + parseFloat(st.printer.nozzle).toFixed(1) + '/' + parseFloat(st.printer.nozzle_target).toFixed(1) + '<br>' + escapeHtml(t('Bed:')) + ' ' + parseFloat(st.printer.bed).toFixed(1) + '/' + parseFloat(st.printer.bed_target).toFixed(1), true);
             set('bambu-fans', t('Part:') + ' ' + st.printer.fan_part + ' | ' + t('Aux:') + ' ' + st.printer.fan_aux);
         } else {
             let nd = document.getElementById('bambu-no-data'); if(nd) nd.style.display = 'block';
@@ -1217,8 +1231,8 @@ async function fetchDeviceData() {
             let gr = document.getElementById('flight-grid'); if(gr) gr.classList.remove('hidden');
 
             set('flight-count', st.flight.count);
-            var flClosest = st.flight.callsign ? st.flight.callsign : '--';
-            if (st.flight.route !== undefined) { flClosest += "<br><span style='font-size:0.8rem'>" + st.flight.route + '</span>'; }
+            var flClosest = st.flight.callsign ? escapeHtml(st.flight.callsign) : '--';
+            if (st.flight.route !== undefined) { flClosest += "<br><span style='font-size:0.8rem'>" + escapeHtml(st.flight.route) + '</span>'; }
             set('flight-closest', flClosest, true);
         } else {
             let nd = document.getElementById('flight-no-data'); if(nd) nd.style.display = 'block';
@@ -1226,7 +1240,7 @@ async function fetchDeviceData() {
         }
 
     } catch (e) {
-        let errStr = e.message || e;
+        let errStr = String((e && e.message) ? e.message : e);
         console.error("Config Sync Error:", errStr);
 
         if (errStr.includes("timeout")) {
@@ -1259,7 +1273,7 @@ window.addStockRow = function(val = null) {
     if (!container || container.children.length >= 5) return;
     const div = document.createElement("div"); div.className = "multi-row";
     let opts = topStocks.map(s => `<option value="${s[1]}">${s[0]} - ${s[1]}</option>`).join('');
-    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">Track Stock/ETF:</label><select name="stock_symbols[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'stock-list-container')">-</button>`;
+    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Track Stock:"))}</label><select name="stock_symbols[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'stock-list-container')">-</button>`;
     container.appendChild(div);
     if (val) div.querySelector("select").value = val;
     formDirty = true;
@@ -1271,7 +1285,7 @@ window.addCryptoRow = function(val = null) {
     if (!container || container.children.length >= 5) return;
     const div = document.createElement("div"); div.className = "multi-row";
     let opts = topCoins.map(c => `<option value="${c[0]}">${c[1]}</option>`).join('');
-    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">Track Crypto:</label><select name="crypto_ids[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'crypto-list-container')">-</button>`;
+    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Track Crypto:"))}</label><select name="crypto_ids[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'crypto-list-container')">-</button>`;
     container.appendChild(div);
     if (val) div.querySelector("select").value = val;
     formDirty = true;
@@ -1284,9 +1298,9 @@ window.addCurrencyRow = function(bVal = null, tVal = null, mVal = null) {
     const div = document.createElement("div"); div.className = "multi-row";
     let cOpts = allCurrencies.map(c => `<option value="${c[0]}">${c[0].toUpperCase()}</option>`).join('');
     div.innerHTML = `
-      <div class="input-wrapper"><label class="mt-0">Base:</label><select name="currency_bases[]">${cOpts}</select></div>
-      <div class="input-wrapper"><label class="mt-0">Target:</label><select name="currency_targets[]">${cOpts}</select></div>
-      <div class="input-wrapper"><label class="mt-0">Mult:</label><select name="currency_multipliers[]"><option value="1">1</option><option value="10">10</option><option value="100">100</option><option value="1000">1000</option></select></div>
+      <div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Base:"))}</label><select name="currency_bases[]">${cOpts}</select></div>
+      <div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Target:"))}</label><select name="currency_targets[]">${cOpts}</select></div>
+      <div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Mult:"))}</label><select name="currency_multipliers[]"><option value="1">1</option><option value="10">10</option><option value="100">100</option><option value="1000">1000</option></select></div>
       <button type="button" class="btn-remove" onclick="removeRow(this, 'currency-list-container')">-</button>`;
     container.appendChild(div);
     if (bVal) div.querySelector("select[name='currency_bases[]']").value = bVal;
@@ -1409,9 +1423,18 @@ window.addEventListener("DOMContentLoaded", () => {
             
             const jsonObj = {};
             
+            const NUMERIC_FIELDS = new Set([
+                "sda_pin", "scl_pin", "button_pin", "refresh_min", "screen_int",
+                "night_action", "flight_radius_nm", "latitude", "longitude", "anim_mask",
+                "weather_show_header", "aqi_show_header",
+                "custom_weather_int_min", "custom_aqi_int_min", "custom_stock_int_min",
+                "custom_crypto_int_min", "custom_currency_int_min", "custom_iss_int_min",
+                "custom_flight_int_min"
+            ]);
+            
             formData.forEach((value, key) => {
                 if (value === "on") jsonObj[key] = 1;
-                else if (!isNaN(value) && value.trim() !== "") jsonObj[key] = Number(value);
+                else if (NUMERIC_FIELDS.has(key) && value.trim() !== "" && !isNaN(value)) jsonObj[key] = Number(value);
                 else jsonObj[key] = value;
             });
             
@@ -1450,7 +1473,14 @@ window.addEventListener("DOMContentLoaded", () => {
 
             const jsonPayload = JSON.stringify(grouped);
 
-            await invoke("save_device_settings", { jsonPayload: jsonPayload });
+            if (formDeviceId && currentDeviceId && formDeviceId.toLowerCase() !== currentDeviceId.toLowerCase()) {
+                throw new Error(`Connected device changed (${formDeviceId} -> ${currentDeviceId})`);
+            }
+
+            await invoke("save_device_settings", {
+                jsonPayload: jsonPayload,
+                expectedDeviceId: formDeviceId || currentDeviceId || null,
+            });
             
             saveBtn.innerText = t("✅ Saved Successfully!");
             saveBtn.style.backgroundColor = COLOR_SUCCESS;
@@ -1479,7 +1509,10 @@ window.addEventListener("DOMContentLoaded", () => {
             loadPorts();
             updateStats();
             if (isConnected) {
-                invoke("save_device_settings", { jsonPayload: JSON.stringify({ general: { ui_lang: lang } }) }).catch(() => {});
+                invoke("save_device_settings", {
+                    jsonPayload: JSON.stringify({ general: { ui_lang: lang } }),
+                    expectedDeviceId: currentDeviceId || null,
+                }).catch(() => {});
             }
         });
     });

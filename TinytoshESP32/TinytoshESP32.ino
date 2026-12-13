@@ -1,3 +1,6 @@
+#include <atomic>
+#include <ESPmDNS.h>
+#include <esp_ota_ops.h>
 #include <WiFi.h>
 #include <WiFiManager.h>
 
@@ -14,6 +17,7 @@
 #include "FlightService.h"
 #include "HardwareService.h"
 #include "images.h"
+#include "IntervalLimits.h"
 #include "IssService.h"
 #include "MoonService.h"
 #include "NightModeService.h"
@@ -31,6 +35,10 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 const char* AP_SSID = "Tinytosh";
 const char* AP_PASS = "Tinytosh";
 const char* PREF_NAMESPACE = "tinytosh_config";
+constexpr unsigned long OTA_CONFIRM_UPTIME_MS = 5000;
+std::atomic<bool> wifiGotIpPending{false};
+bool otaImageConfirmed = false;
+unsigned long loopStartMs = 0;
 
 static const char WM_RU_HEAD[] PROGMEM = R"rawliteral(<script>
 document.addEventListener('DOMContentLoaded',function(){
@@ -67,7 +75,7 @@ document.addEventListener('DOMContentLoaded',function(){
   while((n=w.nextNode())){
     var t=n.nodeValue.trim();
     if(m[t]) n.nodeValue=n.nodeValue.replace(t,m[t]);
-    else if(t.indexOf(' to ')===0) n.nodeValue=n.nodeValue.replace(' to ',' к ');
+    else if(n.nodeValue.indexOf(' to ')===0) n.nodeValue=n.nodeValue.replace(' to ',' к ');
     else if(t.indexOf('with IP ')===0) n.nodeValue=n.nodeValue.replace('with IP ','IP: ');
   }
 });
@@ -104,11 +112,15 @@ BambuService bambuService;
 DataSyncService dataSyncService;
 NightModeService nightModeService;
 
+constexpr unsigned long LONG_PRESS_BANNER_MS = 1000UL;
 unsigned long lastScreenSwitch = 0;
+bool statusOverlayActive = false;
+unsigned long statusOverlayStartedAt = 0;
 
 // Core Application Logic
 
 void handleScreenNavigation(bool goToPrevious) {
+  statusOverlayActive = false;
   int activeAction = TimeService::getActiveNightAction(appState.config);
   bool wasScreenOff = nightModeService.wasScreenOff(activeAction);
 
@@ -157,23 +169,35 @@ void handleLongPress() {
   
   configManager.saveConfig(appState.config);
 
-  delay(1000);
-
-  lastScreenSwitch = millis();
+  unsigned long now = millis();
+  statusOverlayActive = true;
+  statusOverlayStartedAt = now;
+  lastScreenSwitch = now;
   nightModeService.recordInteraction();
 }
 
-// Full Data Sync
+// Full Data Sync (Cold Boot)
 void updateAllData() {
+  dataSyncService.bumpConfigGeneration();
+  bambuService.onConfigChanged();
   nightModeService.reset();
   dataSyncService.runFullSync(appState);
   displayService.jumpToFirstEnabledScreen(appState);
   lastScreenSwitch = millis();
 }
 
+// Non-blocking Resync (Config Save via Web UI / USB)
+void scheduleBackgroundResync() {
+  bambuService.onConfigChanged();
+  nightModeService.reset();
+  displayService.jumpToFirstEnabledScreen(appState);
+  lastScreenSwitch = millis();
+  dataSyncService.requestImmediateBackgroundSync(true);
+}
+
 // Global function wrapper for the class method
 void updateAllDataCallback() {
-  updateAllData();
+  scheduleBackgroundResync();
 }
 
 void setup() {
@@ -210,7 +234,13 @@ void setup() {
     // Shut down SoftAP left over from captive portal so lwIP routes DNS/HTTP cleanly via STA
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
     WiFi.setSleep(false);
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+      if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) {
+        wifiGotIpPending.store(true);
+      }
+    });
     delay(300);
 
     String ipAddress = WiFi.localIP().toString();
@@ -250,19 +280,55 @@ void setup() {
 }
 
 void loop() {
+  if (loopStartMs == 0) {
+    loopStartMs = millis();
+  }
+  if (!otaImageConfirmed && (millis() - loopStartMs >= OTA_CONFIRM_UPTIME_MS)) {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    esp_ota_img_states_t otaState;
+    if (running && esp_ota_get_state_partition(running, &otaState) == ESP_OK &&
+        otaState == ESP_OTA_IMG_PENDING_VERIFY) {
+      if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
+        Serial.println("OTA: Running image passed startup checks and is now confirmed.");
+      }
+    }
+    otaImageConfirmed = true;
+  }
+
+  if (wifiGotIpPending.exchange(false)) {
+    String newIp = WiFi.localIP().toString();
+    if (newIp != "0.0.0.0") {
+      bool ipChanged = (newIp != appState.config.ip_address);
+      appState.config.ip_address = newIp;
+      Serial.println("WiFi: Reconnected with IP " + newIp + "; restarting mDNS...");
+      MDNS.end();
+      if (appState.config.device_id.length() > 0 && MDNS.begin(appState.config.device_id.c_str())) {
+        MDNS.addService("http", "tcp", 80);
+      }
+      if (ipChanged) {
+        dataSyncService.requestImmediateBackgroundSync(false);
+      }
+    }
+  }
+
+  PcMonitorService::tickUsbReconnect();
   webServerService.handleClient();
   bambuService.loop();
   hardwareService.tick();
 
   if (pcMonitorService.handleSerial(appState)) {
-    Serial.println("Config updated via USB! Saving and applying...");
-    configManager.saveConfig(appState.config);
-    updateAllData();
+    Serial.println("Config updated via USB! Saving and scheduling background sync...");
+    if (configManager.saveConfig(appState.config)) {
+      scheduleBackgroundResync();
+    }
   }
 
   // 1. Night Latch Logic
   int activeAction = TimeService::getActiveNightAction(appState.config);
-  bool justExitedNightMode = nightModeService.update(activeAction, displayService.isOnFirstEnabledScreen(appState));
+  bool justExitedNightMode = nightModeService.update(
+      activeAction,
+      displayService.isOnFirstEnabledScreen(appState),
+      !appState.config.screen_auto_cycle);
 
   if (justExitedNightMode) {
     // If we are exiting mode 2 or 3 (display was off), reset to the main screen
@@ -273,11 +339,16 @@ void loop() {
   }
 
   // 2. Scheduled Data Refresh (Non-Blocking via FreeRTOS Task)
+  dataSyncService.applyPendingBackgroundResult(appState);
   dataSyncService.maybeStartBackgroundSync(appState, nightModeService.isLatched());
 
+  if (statusOverlayActive && (millis() - statusOverlayStartedAt >= LONG_PRESS_BANNER_MS)) {
+    statusOverlayActive = false;
+  }
+
   // 3. Auto Screen Switching Logic
-  if (appState.config.screen_auto_cycle && !nightModeService.isLatched()) {
-    unsigned long intervalMs = appState.config.screen_interval_sec * 1000;
+  if (!statusOverlayActive && appState.config.screen_auto_cycle && !nightModeService.isLatched()) {
+    unsigned long intervalMs = IntervalLimits::screenIntervalToMs(appState.config.screen_interval_sec);
 
     if (millis() - lastScreenSwitch >= intervalMs) {
       displayService.switchToNextScreen(appState);
@@ -286,21 +357,23 @@ void loop() {
   }
 
   // 4. Screen Redraw & Visual Action Logic
-  static bool screenClearedForNight = false;
-
   bool isTemporarilyAwake = nightModeService.isTemporarilyAwake(activeAction);
   bool shouldDrawScreen = !nightModeService.isScreenOffAction(activeAction) || isTemporarilyAwake;
 
+  if (statusOverlayActive) {
+    return;
+  }
+
   if (!shouldDrawScreen) {
-    if (!screenClearedForNight) {
+    if (!nightModeService.isDisplayCleared()) {
       displayService.display.clearDisplay();
       displayService.display.display();
-      screenClearedForNight = true;
+      nightModeService.setDisplayCleared(true);
       Serial.println("💤 Night Mode: Display turned OFF to save power. Waiting for interaction or morning.");
     }
   } else {
-    if (screenClearedForNight) {
-      screenClearedForNight = false;
+    if (nightModeService.isDisplayCleared()) {
+      nightModeService.setDisplayCleared(false);
       Serial.println("💡 Night Mode: Display turned back ON.");
     }
 

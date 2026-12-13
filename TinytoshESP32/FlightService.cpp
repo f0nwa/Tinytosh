@@ -4,6 +4,8 @@
 #include <HTTPClient.h>
 #include <math.h>
 
+#include "RadarGeometry.h"
+
 bool FlightService::fetchFlights(const Config& config, FlightData& data) {
     if (config.flight_mode == "closest") {
         FlightAircraft nearest[1];
@@ -14,7 +16,11 @@ bool FlightService::fetchFlights(const Config& config, FlightData& data) {
         if (count == 0) {
             Serial.println("FlightService: No airborne aircraft found nearby.");
             data.closest = FlightAircraft();
-            data.aircraft_count = totalCount;
+            data.nearby_aircraft_count = totalCount;
+            data.origin_city = "";
+            data.destination_city = "";
+            data.aircraft_manufacturer = "";
+            data.aircraft_type = "";
             return true;
         }
 
@@ -25,14 +31,16 @@ bool FlightService::fetchFlights(const Config& config, FlightData& data) {
         bool isNewAircraft = (data.closest.icao24 != closest.icao24);
         String manufacturer = isNewAircraft ? "" : data.aircraft_manufacturer;
         String type = isNewAircraft ? "" : data.aircraft_type;
-        fetchAircraftDetails(closest.icao24, manufacturer, type);
+        if (isNewAircraft || (manufacturer.length() == 0 && type.length() == 0)) {
+            fetchAircraftDetails(closest.icao24, manufacturer, type);
+        }
 
         data.closest = closest;
-        data.aircraft_count = totalCount;
         data.origin_city = originCity;
         data.destination_city = destCity;
         data.aircraft_manufacturer = manufacturer;
         data.aircraft_type = type;
+        data.nearby_aircraft_count = totalCount;
 
         return true;
     }
@@ -47,7 +55,7 @@ bool FlightService::fetchFlights(const Config& config, FlightData& data) {
     }
 
     for (int i = 0; i < count; i++) data.aircraft[i] = buffer[i];
-    data.aircraft_count = count;
+    data.radar_aircraft_count = count;
 
     return true;
 }
@@ -68,6 +76,7 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
 
     HTTPClient http;
     http.setReuse(false);
+    http.useHTTP10(true);
     http.begin(url);
     http.setUserAgent(USER_AGENT);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
@@ -76,7 +85,6 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
 
     if (httpCode != HTTP_CODE_OK) {
         Serial.printf("FlightService: ADSB.lol request failed, code: %d\n", httpCode);
-        Serial.println("FlightService: Response body: " + http.getString());
         http.end();
         return false;
     }
@@ -127,9 +135,11 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
         float distance = haversineKm(config.latitude, config.longitude, lat, lon);
 
         if (radarViewOnly) {
-            float northKm = (lat - config.latitude) * KM_PER_DEGREE;
-            float eastKm = (lon - config.longitude) * KM_PER_DEGREE * cosLat;
-            if (fabs(northKm) > radarHalfHeightKm || fabs(eastKm) > radarHalfWidthKm) continue;
+            float northKm = 0.0f;
+            float eastKm = 0.0f;
+            RadarGeometry::computeRadarOffsetKm(
+                config.latitude, config.longitude, lat, lon, cosLat, KM_PER_DEGREE, northKm, eastKm);
+            if (!RadarGeometry::isInsideRadarView(northKm, eastKm, radarHalfHeightKm, radarHalfWidthKm)) continue;
         }
 
         int insertAt = outCount;
@@ -185,6 +195,7 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
 
     HTTPClient http;
     http.setReuse(false);
+    http.useHTTP10(true);
     http.begin(ADSBLOL_ROUTE_URL);
     http.setUserAgent(USER_AGENT);
     http.addHeader("Content-Type", HEADER_JSON);
@@ -196,13 +207,20 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
 
     if (httpCode != HTTP_CODE_OK) {
         Serial.printf("FlightService: Route lookup failed, code: %d\n", httpCode);
-        Serial.println("FlightService: Response body: " + http.getString());
         http.end();
         return;
     }
 
+    DynamicJsonDocument routeFilter(384);
+    routeFilter[0]["callsign"] = true;
+    routeFilter[0]["airline_code"] = true;
+    routeFilter[0]["_airports"][0]["iata"] = true;
+    routeFilter[0]["_airports"][0]["icao"] = true;
+    routeFilter[0]["_airports"][0]["countryiso2"] = true;
+    routeFilter[0]["_airports"][0]["location"] = true;
+
     DynamicJsonDocument doc(8192);
-    DeserializationError error = deserializeJson(doc, http.getStream());
+    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(routeFilter));
     http.end();
     if (error) {
         Serial.printf("FlightService: Route JSON parsing failed: %s\n", error.c_str());
@@ -221,7 +239,7 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
         if (callsign.length() == 0) continue;
 
         JsonArray airports = route["_airports"].as<JsonArray>();
-        if (airports.isNull() || airports.size() == 0) continue;
+        if (airports.isNull() || airports.size() < 2) continue;
 
         JsonObject origin = airports[0];
         JsonObject destination = airports[airports.size() - 1];
@@ -269,6 +287,7 @@ void FlightService::fetchAircraftDetails(const String& icao24, String& outManufa
 
     HTTPClient http;
     http.setReuse(false);
+    http.useHTTP10(true);
     http.begin(url);
     http.setConnectTimeout(HTTP_TIMEOUT_MS);
     http.setTimeout(HTTP_TIMEOUT_MS);
@@ -285,8 +304,12 @@ void FlightService::fetchAircraftDetails(const String& icao24, String& outManufa
         return;
     }
 
+    DynamicJsonDocument detailsFilter(128);
+    detailsFilter["response"]["aircraft"]["manufacturer"] = true;
+    detailsFilter["response"]["aircraft"]["type"] = true;
+
     DynamicJsonDocument doc(1024);
-    DeserializationError error = deserializeJson(doc, http.getStream());
+    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(detailsFilter));
     http.end();
     if (error) {
         Serial.printf("FlightService: ADSBDB JSON parsing failed: %s\n", error.c_str());
@@ -309,9 +332,10 @@ float FlightService::haversineKm(float lat1, float lon1, float lat2, float lon2)
     float lat1Rad = radians(lat1);
     float lat2Rad = radians(lat2);
     float dLat = radians(lat2 - lat1);
-    float dLon = radians(lon2 - lon1);
+    float dLon = radians(RadarGeometry::normalizeDeltaLonDeg(lon1, lon2));
 
     float a = sin(dLat / 2) * sin(dLat / 2) + cos(lat1Rad) * cos(lat2Rad) * sin(dLon / 2) * sin(dLon / 2);
+    a = constrain(a, 0.0f, 1.0f);
     float c = 2 * atan2(sqrt(a), sqrt(1 - a));
 
     return EARTH_RADIUS_KM * c;

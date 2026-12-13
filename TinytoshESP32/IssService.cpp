@@ -65,10 +65,10 @@ bool IssService::fetchIss(const Config& config, IssData& data, bool resolveDirec
     Serial.println("IssService: No recent previous sample, fetching a second position to determine direction...");
     IssData first = fresh;
     for (int attempt = 0; attempt < DIRECTION_FETCH_ATTEMPTS; attempt++) {
+      delay(1000);
       if (!fetchPosition(units, fresh)) break;
       if (fresh.timestamp > first.timestamp) break;
       Serial.println("IssService: Second sample has the same timestamp, retrying in 1s...");
-      delay(1000);
     }
 
     if (fresh.timestamp > first.timestamp) {
@@ -84,6 +84,9 @@ bool IssService::fetchIss(const Config& config, IssData& data, bool resolveDirec
   } else {
     fresh.prev_latitude = NAN;
   }
+
+  fresh.country_code = "";
+  delay(1000);
 
   String coordsUrl = String(COORDINATES_API_URL) + String(fresh.latitude, 4) + "," + String(fresh.longitude, 4);
   Serial.println("IssService: Fetching country below -> " + coordsUrl);
@@ -177,6 +180,7 @@ float IssService::distanceFrom(const IssData& data, float lat, float lon) {
   float dLat = radians(issLat - lat);
   float dLon = radians(issLon - lon);
   float a = sinf(dLat / 2) * sinf(dLat / 2) + cosf(radians(lat)) * cosf(radians(issLat)) * sinf(dLon / 2) * sinf(dLon / 2);
+  a = constrain(a, 0.0f, 1.0f);
   float earthRadius = (data.units == "miles") ? 3958.8f : 6371.0f;
   return earthRadius * 2 * atan2f(sqrtf(a), sqrtf(1 - a));
 }
@@ -195,8 +199,8 @@ String IssService::getLocationName(const IssData& data) {
 String IssService::getOceanName(float lat, float lon) {
   if (lat > 66) return "Arctic Ocean";
   if (lat < -60) return "Southern Ocean";
-  if (lat > 30 && lat < 46 && lon > -6 && lon < 36) return "Mediterranean Sea";
   if (lat > 40.5 && lat < 47 && lon > 27.5 && lon < 42) return "Black Sea";
+  if (lat > 30 && lat < 46 && lon > -6 && lon < 36) return "Mediterranean Sea";
   if (lat > 36 && lat < 47.5 && lon > 46.5 && lon < 55) return "Caspian Sea";
   if (lat > 12 && lat < 30 && lon > 32 && lon < 44) return "Red Sea";
   if (lat < 30 && lon > 20 && (lon < 100 || (lat < -10 && lon < 147))) return "Indian Ocean";

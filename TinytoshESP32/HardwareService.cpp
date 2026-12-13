@@ -9,7 +9,7 @@ void HardwareService::validatePins(Config& config) {
 
     auto claimPin = [&](int &pin, int default_pin) {
 
-        if (pin < MIN_GPIO_PIN || pin > MAX_GPIO_PIN) {
+        if (!isSafeGpioPin(pin)) {
             pin = default_pin;
         }
 
@@ -18,7 +18,7 @@ void HardwareService::validatePins(Config& config) {
 
             if (used_pins[pin]) {
                 for (int i = MIN_GPIO_PIN; i <= MAX_GPIO_PIN; i++) {
-                    if (!used_pins[i]) {
+                    if (isSafeGpioPin(i) && !used_pins[i]) {
                         pin = i;
                         break;
                     }
@@ -45,9 +45,9 @@ void HardwareService::begin(Config& config) {
     button.attachClick(onClickCb);
     button.attachDoubleClick(onDoubleClickCb);
     button.attachLongPressStart(onLongPressCb);
-    button.setDebounceTicks(50);
-    button.setClickTicks(150);
-    button.setPressTicks(500);
+    button.setDebounceMs(50);
+    button.setClickMs(150);
+    button.setPressMs(500);
     button.reset();
 
     Serial.printf("Hardware Configured: SDA=%d, SCL=%d, BUTTON=%d (%s)\n", config.sda_pin, config.scl_pin, config.button_pin, config.button_type.c_str());

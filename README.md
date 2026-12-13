@@ -116,6 +116,7 @@ lib_deps =
     adafruit/Adafruit SSD1306 @ ^2.5.7
     adafruit/Adafruit GFX Library @ ^1.11.5
     adafruit/Adafruit BusIO @ ^1.14.1
+    olikraus/U8g2_for_Adafruit_GFX @ ^1.8.0
     mathertel/OneButton @ ^2.5.0
     knolleary/PubSubClient @ ^2.8
 ```
@@ -128,6 +129,7 @@ lib_deps =
 | **ArduinoJson** | *Benoit Blanchon* | Parsing API data and settings |
 | **Adafruit SSD1306** | *Adafruit* | Driver for the OLED screen |
 | **Adafruit GFX Library** | *Adafruit* | Core graphics and text support |
+| **U8g2_for_Adafruit_GFX** | *olikraus* | Cyrillic font rendering on the OLED |
 | **OneButton** | *Matthias Hertel* | Touch button handling and long presses |
 | **PubSubClient** | *Nick O'Leary* | MQTT client for Bambu Lab printer telemetry |
 
@@ -139,7 +141,7 @@ lib_deps =
 | :--- | :--- | :--- |
 | **Board** | `ESP32C3 Dev Module` | Matches the ESP32-C3 SuperMini |
 | **USB CDC On Boot** | `Enabled` | Logs and the PC app's USB connection go through the native USB port. The firmware won't compile with it disabled. |
-| **Partition Scheme** | `Huge APP (3MB No OTA/1MB SPIFFS)` | The firmware is too big for the default 1.2MB app partition |
+| **Partition Scheme** | `Huge APP (3MB No OTA/1MB SPIFFS)` | Required in Arduino IDE (OTA disabled). For dual-slot OTA (`partitions_ota.csv`), build with PlatformIO |
 
 > 💡 PlatformIO users can skip this: the included `platformio.ini` already sets all of the above.
 
@@ -212,11 +214,10 @@ If you encounter bugs or have feature suggestions, please [Open an Issue](https:
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
-* IP Geolocation by [ip-api](https://ip-api.com/).
+* IP geolocation by [ipwho.is](https://ipwho.is/).
 * Public Holidays data provided by [Nager.Date](https://date.nager.at/).
 * Weather and AQI data provided by [Open-Meteo](https://open-meteo.com/).
-* Daylight data provided by [Sunrise-Sunset](https://sunrise-sunset.org/).
-* Moon Phase data provided by [US Naval Observatory](https://aa.usno.navy.mil/).
+* Daylight and moon data provided by [Sunrise-Sunset.org](https://sunrise-sunset.org/).
 * ISS position data provided by [Where the ISS at?](https://wheretheiss.at/).
 * Flight data provided by [adsb.lol](https://adsb.lol/), aircraft details by [adsbdb](https://www.adsbdb.com/).
 * Population data provided by [The World Bank](https://data.worldbank.org/).
@@ -227,6 +228,10 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 ---
 
 ## 📅 Changelog
+
+[Fork changelog (Russian)](docs/CHANGELOG.md)
+
+### Upstream releases
 
 | Version | Date | Key Changes |
 | :--- | :--- | :--- |

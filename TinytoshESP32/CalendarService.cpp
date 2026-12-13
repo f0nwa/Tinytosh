@@ -26,8 +26,10 @@ void CalendarService::fetchHolidays(const String& countryCode, CalendarData& dat
     
     WiFiClientSecure client;
     client.setInsecure(); 
+    client.setHandshakeTimeout(10);
     
     HTTPClient http;
+    http.setReuse(false);
     http.begin(client, url);
     http.setConnectTimeout(5000); 
     http.setTimeout(5000);
@@ -36,8 +38,13 @@ void CalendarService::fetchHolidays(const String& countryCode, CalendarData& dat
     if (httpCode == HTTP_CODE_OK) {
         String payload = http.getString();
 
+        DynamicJsonDocument filter(192);
+        filter[0]["date"] = true;
+        filter[0]["name"] = true;
+        filter[0]["localName"] = true;
+
         DynamicJsonDocument doc(8192);
-        DeserializationError error = deserializeJson(doc, payload);
+        DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
 
         if (!error) {
             JsonArray arr = doc.as<JsonArray>();
@@ -58,6 +65,10 @@ void CalendarService::fetchHolidays(const String& countryCode, CalendarData& dat
             Serial.print("CalendarService: JSON parsing failed: ");
             Serial.println(error.c_str());
         }
+    } else if (httpCode == 204 || httpCode == HTTP_CODE_NOT_FOUND) {
+        data.count = 0;
+        data.last_fetch_year = currentYear;
+        Serial.printf("CalendarService: No holidays available for %s (HTTP %d); cached for year %d.\n", countryCode.c_str(), httpCode, currentYear);
     } else {
         Serial.printf("CalendarService: HTTP GET failed, code: %d\n", httpCode);
     }

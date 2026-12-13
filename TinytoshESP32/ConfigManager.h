@@ -9,7 +9,7 @@ class ConfigManager {
 public:
     ConfigManager(const char* ns);
     void loadConfig(Config& config);
-    void saveConfig(const Config& config);
+    bool saveConfig(const Config& config);
     void clearAllPreferences();
 
 private:

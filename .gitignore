@@ -7,6 +7,7 @@
 !/LICENSE
 !/README.md
 !/README.ru.md
+!/docs/CHANGELOG.md
 !/index.html
 !/index.ru.html
 !/manifest.json
@@ -27,6 +28,8 @@
 !/TinytoshESP32/*.cpp
 !/TinytoshESP32/*.h
 !/TinytoshESP32/*.ino
+!/TinytoshESP32/scripts/*.py
+!/TinytoshESP32/web/*.css
 !/tests/*.cpp
 
 # Desktop frontend.

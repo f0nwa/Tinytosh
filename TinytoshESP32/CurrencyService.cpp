@@ -12,6 +12,10 @@ bool CurrencyService::fetchRate(const String& base, const String& target, Curren
     safeTarget.toLowerCase();
     safeTarget.trim();
 
+    if (safeBase.length() == 0 || safeTarget.length() == 0) {
+        return false;
+    }
+
     for (int i = 0; i < 2; i++) {
         String url = String(CURRENCY_API_URLS[i]) + safeBase + ".min.json";
         Serial.println("CurrencyService: Fetching currency from API (Attempt " + String(i + 1) + ") -> " + url);
@@ -33,7 +37,8 @@ bool CurrencyService::fetchRate(const String& base, const String& target, Curren
             DynamicJsonDocument doc(1024);
             DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
 
-            if (!error && doc.containsKey("date") && doc.containsKey(safeBase)) {
+            if (!error && doc.containsKey("date") && doc.containsKey(safeBase) &&
+                !doc[safeBase][safeTarget].isNull()) {
                 data.base = safeBase;
                 data.base.toUpperCase();
                 data.target = safeTarget;

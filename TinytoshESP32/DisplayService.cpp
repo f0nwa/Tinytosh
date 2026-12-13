@@ -8,6 +8,7 @@
 #include "images.h"
 #include "IssService.h"
 #include "PopulationService.h"
+#include "RadarGeometry.h"
 #include "TimeService.h"
 #include "WeatherService.h"
 
@@ -25,8 +26,8 @@ const unsigned char* DisplayService::getWeatherBitmap(int wmo_code, bool is_day)
         return icon_cloud_moon; 
     }
     else if (wmo_code >= 45 && wmo_code <= 48) return icon_fog;
-    else if (wmo_code >= 51 && wmo_code <= 67) return icon_rain;
-    else if (wmo_code >= 71 && wmo_code <= 77) return icon_snow;
+    else if ((wmo_code >= 51 && wmo_code <= 67) || (wmo_code >= 80 && wmo_code <= 82)) return icon_rain;
+    else if ((wmo_code >= 71 && wmo_code <= 77) || (wmo_code >= 85 && wmo_code <= 86)) return icon_snow;
     else if (wmo_code >= 95) return icon_thunder;
     return icon_cloud;
 }
@@ -54,6 +55,7 @@ void DisplayService::begin(int sda, int scl) {
         Serial.println(F("DisplayService: SSD1306 allocation failed."));
     } else {
         Serial.println("DisplayService: Display initialized.");
+        lastContrast = -1;
         u8g2.begin(display);
         u8g2.setFontMode(1);
         u8g2.setForegroundColor(SSD1306_WHITE);
@@ -216,16 +218,17 @@ void DisplayService::drawTimeScreen(const Config& config, String timeStr, String
 void DisplayService::drawCalendarScreen(const Config& config, const CalendarData& calendar) {
     display.clearDisplay();
 
-    time_t now = time(nullptr);
+    bool ru = DisplayI18n::isRussian(config.display_lang.c_str());
     struct tm timeinfo;
-    localtime_r(&now, &timeinfo);
+    if (!TimeService::tryGetLocalTime(timeinfo)) {
+        drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoDate, ru));
+        return;
+    }
 
     int day = timeinfo.tm_mday;
     int mon = timeinfo.tm_mon; 
     int year = timeinfo.tm_year + 1900;
     int wday = timeinfo.tm_wday; 
-
-    bool ru = DisplayI18n::isRussian(config.display_lang.c_str());
 
     // 1. Check if Today is a Holiday
     String todayHolidayName = "";
@@ -430,9 +433,9 @@ void DisplayService::drawWeatherScreen(const Config& config, const WeatherData& 
 
     auto weatherTextFor = [&](const String& key) -> String {
         if (!valid) return "--";
-        if (key == "feels") return config.round_temps ? String((int)round(data.apparent_temperature)) : String(data.apparent_temperature, 1);
+        if (key == "feels") return isnan(data.apparent_temperature) ? "--" : (config.round_temps ? String((int)round(data.apparent_temperature)) : String(data.apparent_temperature, 1));
         if (key == "humidity") return String(data.humidity) + "%";
-        if (key == "wind") return String((int)round(data.wind_speed)) + DisplayI18n::text(DisplayI18n::TextKey::UnitKm, ru);
+        if (key == "wind") return isnan(data.wind_speed) ? "--" : String((int)round(data.wind_speed)) + DisplayI18n::text(DisplayI18n::TextKey::UnitKm, ru);
         if (key == "precipitation") return isnan(data.precipitation_probability) ? "--" : String((int)round(data.precipitation_probability)) + "%";
         if (key == "pressure") return isnan(data.pressure) ? "--" : String((int)round(data.pressure)) + DisplayI18n::text(DisplayI18n::TextKey::UnitHpa, ru);
         if (key == "visibility") return isnan(data.visibility) ? "--" : String(data.visibility / 1000.0, 1) + DisplayI18n::text(DisplayI18n::TextKey::UnitKm, ru);
@@ -447,7 +450,7 @@ void DisplayService::drawWeatherScreen(const Config& config, const WeatherData& 
             String val = weatherTextFor(key);
             int xVal = xIcon + 10;
             drawUtf8TopLeft(xVal, y + 1, val, false);
-            if (key == "feels") {
+            if (key == "feels" && val != "--") {
                 int valW = measureUtf8Width(val, false);
                 display.drawBitmap(xVal + valW, y + 1, degree_icon_small, 4, 4, SSD1306_WHITE);
             }
@@ -464,7 +467,7 @@ void DisplayService::drawWeatherScreen(const Config& config, const WeatherData& 
             const String& key = weatherKeys[i];
             String val = weatherTextFor(key);
             int valW = measureUtf8Width(val, false);
-            bool hasDegree = (key == "feels");
+            bool hasDegree = (key == "feels" && val != "--");
             int contentW = valW + (hasDegree ? 4 : 0);
             int xText = xIcon - 5 - contentW;
             drawUtf8TopLeft(xText, y + 1, val, false);
@@ -782,7 +785,8 @@ void DisplayService::drawAQIScreen(const Config& config, const AirQualityData& d
 
 void DisplayService::drawDaylightScreen(const Config& config, const DaylightData& data) {
     bool ru = DisplayI18n::isRussian(config.display_lang.c_str());
-    if (data.sunrise_mins == -1) {
+    struct tm timeinfo;
+    if (data.sunrise_mins == -1 || !TimeService::tryGetLocalTime(timeinfo)) {
         drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoDaylightData, ru)); 
         return; 
     }
@@ -791,9 +795,6 @@ void DisplayService::drawDaylightScreen(const Config& config, const DaylightData
     display.setTextColor(SSD1306_WHITE);
     display.setTextWrap(false);
 
-    time_t now = time(nullptr);
-    struct tm timeinfo;
-    localtime_r(&now, &timeinfo);
     int currentMins = timeinfo.tm_hour * 60 + timeinfo.tm_min;
 
     // 1. Calculate Day/Night state and progress
@@ -916,13 +917,13 @@ void DisplayService::drawMoonScreen(const Config& config, const MoonData& data) 
         display.print(illumStr);
 
         // 3. Moonrise
-        String riseStr = (data.rise_mins != -1) ? TimeService::formatMinsFromMidnight(data.rise_mins, config.time_format) : "--:--";
+        String riseStr = (data.rise_mins != -1) ? TimeService::formatMinsFromMidnight(data.rise_mins, config.time_format, false) : "--:--";
         display.setCursor(6, 29);
         display.print(riseStr);
         display.drawBitmap(17, 21, icon_up, 7, 4, 1);
 
         // 4. Moonset
-        String setStr = (data.set_mins != -1) ? TimeService::formatMinsFromMidnight(data.set_mins, config.time_format) : "--:--";
+        String setStr = (data.set_mins != -1) ? TimeService::formatMinsFromMidnight(data.set_mins, config.time_format, false) : "--:--";
         display.setCursor(92, 29);
         display.print(setStr);
         display.drawBitmap(103, 21, icon_down, 7, 4, 1);
@@ -1136,7 +1137,9 @@ void DisplayService::drawIssScreen(const Config& config, const IssData& data) {
 
 void DisplayService::drawPopulationScreen(const Config& config, const PopulationData& data) {
     bool ru = DisplayI18n::isRussian(config.display_lang.c_str());
-    if (data.world_pop_base == -1 && data.country_pop_base == -1) {
+    bool showW = config.pop_show_world && data.world_pop_base != -1 && data.world_year > 0;
+    bool showC = config.pop_show_country && data.country_pop_base != -1 && data.country_year > 0;
+    if (!showW && !showC) {
         drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoPopulaceData, ru));
         return;
     }
@@ -1148,8 +1151,6 @@ void DisplayService::drawPopulationScreen(const Config& config, const Population
     display.setFont();
     
     int16_t x1, y1; uint16_t w, h;
-    bool showW = config.pop_show_world && data.world_year > 0;
-    bool showC = config.pop_show_country && data.country_year > 0;
 
     auto formatPop = [](long long num) -> String {
         String str = String(num);
@@ -1291,23 +1292,12 @@ void DisplayService::drawCryptoScreen(const Config& config, const CryptoData& da
         display.setTextSize(1);
         String displayName = data.name;
         displayName.toUpperCase();
-        display.getTextBounds(displayName.c_str(), 0, 0, &x1, &y1, &w, &h);
         bool nameTrimmed = false;
-        if ((int)w > 120) {
-            for (int i = displayName.length(); i > 0; i--) {
-                String trunc = displayName.substring(0, i);
-                display.getTextBounds(trunc.c_str(), 0, 0, &x1, &y1, &w, &h);
-                if ((int)w + 8 <= 120) {
-                    displayName = trunc;
-                    nameTrimmed = true;
-                    break;
-                }
-            }
-        }
-        display.setCursor(4, 32);
-        display.print(displayName);
+        displayName = trimUtf8ToWidth(displayName, 120, false, nameTrimmed, 8);
+        drawUtf8TopLeft(4, 32, displayName, false);
         if (nameTrimmed) {
-            display.drawBitmap(4 + w, 32, icon_dots, 8, 8, SSD1306_WHITE);
+            int nameW = measureUtf8Width(displayName, false);
+            display.drawBitmap(4 + nameW, 32, icon_dots, 8, 8, SSD1306_WHITE);
         }
     }
 
@@ -1358,23 +1348,12 @@ void DisplayService::drawCurrencyScreen(const Config& config, const CurrencyData
         }
         display.setTextSize(1);
         fullName.toUpperCase();
-        display.getTextBounds(fullName.c_str(), 0, 0, &x1, &y1, &w, &h);
         bool nameTrimmed = false;
-        if ((int)w > 120) {
-            for (int i = fullName.length(); i > 0; i--) {
-                String trunc = fullName.substring(0, i);
-                display.getTextBounds(trunc.c_str(), 0, 0, &x1, &y1, &w, &h);
-                if ((int)w + 8 <= 120) {
-                    fullName = trunc;
-                    nameTrimmed = true;
-                    break;
-                }
-            }
-        }
-        display.setCursor(4, 32);
-        display.print(fullName);
+        fullName = trimUtf8ToWidth(fullName, 120, false, nameTrimmed, 8);
+        drawUtf8TopLeft(4, 32, fullName, false);
         if (nameTrimmed) {
-            display.drawBitmap(4 + w, 32, icon_dots, 8, 8, SSD1306_WHITE);
+            int nameW = measureUtf8Width(fullName, false);
+            display.drawBitmap(4 + nameW, 32, icon_dots, 8, 8, SSD1306_WHITE);
         }
     }
 
@@ -1429,23 +1408,12 @@ void DisplayService::drawStockScreen(const Config& config, const StockData& data
         display.setTextSize(1);
         String displayName = data.name;
         displayName.toUpperCase();
-        display.getTextBounds(displayName.c_str(), 0, 0, &x1, &y1, &w, &h);
         bool nameTrimmed = false;
-        if ((int)w > 120) {
-            for (int i = displayName.length(); i > 0; i--) {
-                String trunc = displayName.substring(0, i);
-                display.getTextBounds(trunc.c_str(), 0, 0, &x1, &y1, &w, &h);
-                if ((int)w + 8 <= 120) {
-                    displayName = trunc;
-                    nameTrimmed = true;
-                    break;
-                }
-            }
-        }
-        display.setCursor(4, 32);
-        display.print(displayName);
+        displayName = trimUtf8ToWidth(displayName, 120, false, nameTrimmed, 8);
+        drawUtf8TopLeft(4, 32, displayName, false);
         if (nameTrimmed) {
-            display.drawBitmap(4 + w, 32, icon_dots, 8, 8, SSD1306_WHITE);
+            int nameW = measureUtf8Width(displayName, false);
+            display.drawBitmap(4 + nameW, 32, icon_dots, 8, 8, SSD1306_WHITE);
         }
     }
 
@@ -1581,10 +1549,15 @@ void DisplayService::drawMediaScreen(const PcMedia& media) {
             
             if (testW > maxWidth) {
                 if (lines[lineCount].length() == 0) {
-                    lines[lineCount++] = word; 
+                    bool wordTrimmed = false;
+                    lines[lineCount++] = trimUtf8ToWidth(word, maxWidth, isSmall, wordTrimmed, 0);
                 } else {
                     lineCount++;
-                    if (lineCount < maxLines) lines[lineCount] = word;
+                    if (lineCount < maxLines) {
+                        bool wordTrimmed = false;
+                        lines[lineCount] = (measureUtf8Width(word, isSmall) > maxWidth)
+                            ? trimUtf8ToWidth(word, maxWidth, isSmall, wordTrimmed, 0) : word;
+                    }
                 }
                 if (lineCount == maxLines) break; 
             } else {
@@ -1751,36 +1724,26 @@ void DisplayService::drawBambuScreen(const BambuData& data) {
     display.setCursor(116 - 4 - w, 16);
     display.print(a_fan);
 
-    // 4. File Name (Center Alignment & Truncation)
+    // 4. File Name (Center Alignment & UTF-8 Truncation)
     String fileName = data.file_name;
     
     if (fileName.length() == 0 || fileName.equalsIgnoreCase("None")) {
         fileName = DisplayI18n::text(DisplayI18n::TextKey::Idle, russianDisplay);
     }
         
-    int maxWidth = 120; 
-    display.getTextBounds(fileName.c_str(), 0, 0, &x1, &y1, &w, &h);
-    
-    if (w > maxWidth) {
-        String trunc;
-        for (int i = 1; i <= fileName.length() / 2; i++) {
-            int leftLen = (fileName.length() / 2) - i;
-            int rightLen = fileName.length() - (fileName.length() / 2) - i;
-            trunc = fileName.substring(0, leftLen) + "..." + fileName.substring(fileName.length() - rightLen);
-            
-            display.getTextBounds(trunc.c_str(), 0, 0, &x1, &y1, &w, &h);
-            if (w <= maxWidth) {
-                fileName = trunc;
-                break;
-            }
+    const int maxWidth = 120;
+    bool fileTrimmed = false;
+    int ellipsisW = measureUtf8Width("...", false);
+    if (measureUtf8Width(fileName, false) > maxWidth) {
+        fileName = trimUtf8ToWidth(fileName, maxWidth, false, fileTrimmed, ellipsisW);
+        if (fileTrimmed) {
+            fileName += "...";
         }
     }
     
-    display.getTextBounds(fileName.c_str(), 0, 0, &x1, &y1, &w, &h);
-    int cursorX = (128 - w) / 2;
-    
-    display.setCursor(cursorX, 31);
-    display.print(fileName);
+    int fileW = measureUtf8Width(fileName, false);
+    int cursorX = max(0, (128 - fileW) / 2);
+    drawUtf8TopLeft(cursorX, 31, fileName, false);
 
     // 5. Progress Bar
     display.drawRect(4, 43, 120, 6, 1);
@@ -1974,7 +1937,7 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
     };
 
     if (config.flight_mode == "closest") {
-        if (data.closest.callsign.length() == 0) {
+        if (!data.hasAircraft(true)) {
             drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoAircraft, russianDisplay));
             return;
         }
@@ -2066,9 +2029,12 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
         };
 
         String trackStr = isnan(ac.track_deg) ? "--" : String((int)round(ac.track_deg));
-        float distanceVal = (config.flight_units == "metric") ? ac.distance_km : (ac.distance_km / kmPerNauticalMile);
-        String distanceStr = (distanceVal < 10 ? String(distanceVal, 2) : String((int)round(distanceVal))) + " " +
-            DisplayI18n::text(config.flight_units == "metric" ? DisplayI18n::TextKey::UnitKm : DisplayI18n::TextKey::UnitNm, ru);
+        String distanceStr = "--";
+        if (!isnan(ac.distance_km)) {
+            float distanceVal = (config.flight_units == "metric") ? ac.distance_km : (ac.distance_km / kmPerNauticalMile);
+            distanceStr = (distanceVal < 10 ? String(distanceVal, 2) : String((int)round(distanceVal))) + " " +
+                DisplayI18n::text(config.flight_units == "metric" ? DisplayI18n::TextKey::UnitKm : DisplayI18n::TextKey::UnitNm, ru);
+        }
 
         String manufacturer = sanitizeAscii(data.aircraft_manufacturer);
         String aircraftType = sanitizeAscii(data.aircraft_type);
@@ -2142,7 +2108,8 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
     const int centerDotHalf = 2;
     display.fillCircle(centerX, centerY, 1, SSD1306_WHITE);
 
-    if (data.aircraft_count == 0) {
+    const int aircraftCount = max(0, min(data.radar_aircraft_count, MAX_RADAR_AIRCRAFT));
+    if (aircraftCount == 0) {
         drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoAircraft, russianDisplay));
         return;
     }
@@ -2158,6 +2125,7 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
             return isnan(ac.velocity_kt) ? "--" : String((int)round(config.flight_units == "metric" ? ac.velocity_kt * kmPerNauticalMile : ac.velocity_kt)) +
                 (config.flight_units == "metric" ? (ru ? "кмч" : "kmh") : DisplayI18n::text(DisplayI18n::TextKey::UnitKt, ru));
         } else if (info == "distance") {
+            if (isnan(ac.distance_km)) return "--";
             float distanceVal = (config.flight_units == "metric") ? ac.distance_km : (ac.distance_km / kmPerNauticalMile);
             return (distanceVal < 10 ? String(distanceVal, 1) : String((int)round(distanceVal))) +
                 DisplayI18n::text(config.flight_units == "metric" ? DisplayI18n::TextKey::UnitKm : DisplayI18n::TextKey::UnitNm, ru);
@@ -2194,18 +2162,21 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
     float cosLat = cos(radians(config.latitude));
     if (fabs(cosLat) < 0.01) cosLat = 0.01;
 
-    const float shortAxisKm = (config.flight_radius_nm * kmPerNauticalMile) / sqrt(5.0f);
+    const int safeRadiusNm = max(1, config.flight_radius_nm);
+    const float shortAxisKm = (safeRadiusNm * kmPerNauticalMile) / sqrt(5.0f);
     int verticalAvailablePx = min(centerY - radarTop, radarBottom - centerY) - 2;
-    float pxPerKm = verticalAvailablePx / shortAxisKm;
+    float pxPerKm = (shortAxisKm > 0.0f) ? (verticalAvailablePx / shortAxisKm) : 0.0f;
     bool hasSecondary = (config.flight_secondary_info != "none");
     const int iconTopMargin = -4;
 
-    for (int i = 0; i < data.aircraft_count; i++) {
+    for (int i = 0; i < aircraftCount; i++) {
         const FlightAircraft& ac = data.aircraft[i];
         int slot = slotCount++;
 
-        float northKm = (ac.lat - config.latitude) * 111.32;
-        float eastKm = (ac.lon - config.longitude) * 111.32 * cosLat;
+        float northKm = 0.0f;
+        float eastKm = 0.0f;
+        RadarGeometry::computeRadarOffsetKm(
+            config.latitude, config.longitude, ac.lat, ac.lon, cosLat, 111.32f, northKm, eastKm);
 
         xs[slot] = centerX + (int)(eastKm * pxPerKm);
         ys[slot] = centerY - (int)(northKm * pxPerKm);
@@ -2226,7 +2197,16 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
             secondary = secondaryRaw;
             slotHasSecondary = hasSecondary;
         }
-        if (primary.length() > 7) primary = primary.substring(0, 7);
+        auto utf8CharCount = [](const String& s) -> int {
+            int count = 0;
+            for (size_t idx = 0; idx < s.length(); idx++) {
+                if ((static_cast<unsigned char>(s[idx]) & 0xC0) != 0x80) count++;
+            }
+            return count;
+        };
+        while (utf8CharCount(primary) > 7) {
+            popUtf8Char(primary);
+        }
 
         primaries[slot] = primary;
         secondaries[slot] = secondary;
@@ -2255,7 +2235,7 @@ void DisplayService::drawFlightScreen(const Config& config, const FlightData& da
     resolveRadarOverlaps(xs, ys, boxW, topOffset, bottomOffset, dropped, slotCount, radarLeft, radarRight, radarTop, radarBottom);
 
     // 4. Badges: heading marker, callsign, optional secondary line
-    for (int i = 0; i < data.aircraft_count; i++) {
+    for (int i = 0; i < aircraftCount; i++) {
         int slot = i + 1;
         if (dropped[slot]) continue;
 
@@ -2352,8 +2332,7 @@ bool DisplayService::isScreenEnabled(const AppState& state, int screenIndex) {
         case SCREEN_FLIGHT: {
             if (!config.show_flight) return false;
             if (config.hide_empty_flight) {
-                bool isInvalid = (config.flight_mode == "closest") ? (state.flight.closest.callsign.length() == 0) : (state.flight.aircraft_count == 0);
-                if (isInvalid) return false;
+                if (!state.flight.hasAircraft(config.flight_mode == "closest")) return false;
             }
             return true;
         }
@@ -2380,7 +2359,7 @@ bool DisplayService::isScreenEnabled(const AppState& state, int screenIndex) {
         case SCREEN_BAMBU: {
             if (!config.show_bambu) return false;
             if (config.hide_empty_bambu) {
-                bool isInvalid = (state.bambu.status == "SYNCING");
+                bool isInvalid = (state.bambu.status == "SYNCING" || state.bambu.status.length() == 0);
                 if (isInvalid) return false;
             }
             return true;
@@ -2392,7 +2371,12 @@ bool DisplayService::isScreenEnabled(const AppState& state, int screenIndex) {
 void DisplayService::drawScreen(int screenIndex, const AppState& state, int subIndex) {
   setDisplayLanguage(state.config.display_lang);
   switch(screenIndex) {
-    case SCREEN_TIME: drawTimeScreen(state.config, TimeService::getCurrentTimeShort(state.config.time_format), TimeService::getFullDate(state.config.display_lang)); break;
+    case SCREEN_TIME: {
+      String date;
+      if (state.config.date_display) date = TimeService::getFullDate(state.config.display_lang);
+      drawTimeScreen(state.config, TimeService::getCurrentTimeShort(state.config.time_format), date);
+      break;
+    }
     case SCREEN_CALENDAR: drawCalendarScreen(state.config, state.calendar); break;
     case SCREEN_WEATHER: drawWeatherScreen(state.config, state.weather, TimeService::getCurrentTimeShort(state.config.time_format)); break;
     case SCREEN_AIR_QUALITY: drawAQIScreen(state.config, state.aqi, TimeService::getCurrentTimeShort(state.config.time_format)); break;
@@ -2401,9 +2385,36 @@ void DisplayService::drawScreen(int screenIndex, const AppState& state, int subI
     case SCREEN_ISS: drawIssScreen(state.config, state.iss); break;
     case SCREEN_FLIGHT: drawFlightScreen(state.config, state.flight); break;
     case SCREEN_POPULATION: drawPopulationScreen(state.config, state.population); break;
-    case SCREEN_STOCK: drawStockScreen(state.config, state.stocks[subIndex]); break;
-    case SCREEN_CRYPTO: drawCryptoScreen(state.config, state.cryptos[subIndex]); break;
-    case SCREEN_CURRENCY: drawCurrencyScreen(state.config, state.currencies[subIndex], state.config.currency_multipliers[subIndex]); break;
+    case SCREEN_STOCK: {
+      int count = min(state.config.stock_count, MAX_MULTI_ENTRIES);
+      if (count <= 0) {
+        drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoStockData, russianDisplay));
+      } else {
+        int safeSub = constrain(subIndex, 0, count - 1);
+        drawStockScreen(state.config, state.stocks[safeSub]);
+      }
+      break;
+    }
+    case SCREEN_CRYPTO: {
+      int count = min(state.config.crypto_count, MAX_MULTI_ENTRIES);
+      if (count <= 0) {
+        drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoCryptoData, russianDisplay));
+      } else {
+        int safeSub = constrain(subIndex, 0, count - 1);
+        drawCryptoScreen(state.config, state.cryptos[safeSub]);
+      }
+      break;
+    }
+    case SCREEN_CURRENCY: {
+      int count = min(state.config.currency_count, MAX_MULTI_ENTRIES);
+      if (count <= 0) {
+        drawInfoScreen(icon_error, DisplayI18n::text(DisplayI18n::TextKey::NoCurrencyData, russianDisplay));
+      } else {
+        int safeSub = constrain(subIndex, 0, count - 1);
+        drawCurrencyScreen(state.config, state.currencies[safeSub], state.config.currency_multipliers[safeSub]);
+      }
+      break;
+    }
     case SCREEN_PC_MONITOR: drawPcScreen(state.pc); break;
     case SCREEN_PC_MEDIA: drawMediaScreen(state.media); break;
     case SCREEN_BAMBU: drawBambuScreen(state.bambu); break;
@@ -2426,6 +2437,7 @@ int DisplayService::getFirstEnabledScreen(const AppState& state) {
 
 void DisplayService::jumpToFirstEnabledScreen(const AppState& state) {
     currentScreen = getFirstEnabledScreen(state);
+    currentSubScreen = 0;
 }
 
 bool DisplayService::isOnFirstEnabledScreen(const AppState& state) {
@@ -2434,18 +2446,21 @@ bool DisplayService::isOnFirstEnabledScreen(const AppState& state) {
 
 void DisplayService::switchToNextScreen(const AppState& state) {
     const Config& config = state.config;
+    const int stockCount = min(config.stock_count, MAX_MULTI_ENTRIES);
+    const int cryptoCount = min(config.crypto_count, MAX_MULTI_ENTRIES);
+    const int currencyCount = min(config.currency_count, MAX_MULTI_ENTRIES);
 
-    if (currentScreen == SCREEN_STOCK && currentSubScreen + 1 < config.stock_count) {
+    if (currentScreen == SCREEN_STOCK && currentSubScreen + 1 < stockCount) {
         currentSubScreen++;
         animateTransition(currentScreen, currentSubScreen - 1, currentScreen, currentSubScreen, state);
         return;
     }
-    if (currentScreen == SCREEN_CRYPTO && currentSubScreen + 1 < config.crypto_count) {
+    if (currentScreen == SCREEN_CRYPTO && currentSubScreen + 1 < cryptoCount) {
         currentSubScreen++;
         animateTransition(currentScreen, currentSubScreen - 1, currentScreen, currentSubScreen, state);
         return;
     }
-    if (currentScreen == SCREEN_CURRENCY && currentSubScreen + 1 < config.currency_count) {
+    if (currentScreen == SCREEN_CURRENCY && currentSubScreen + 1 < currencyCount) {
         currentSubScreen++;
         animateTransition(currentScreen, currentSubScreen - 1, currentScreen, currentSubScreen, state);
         return;
@@ -2521,16 +2536,30 @@ void DisplayService::switchToPreviousScreen(const AppState& state) {
         }
     } while (checkIndex != currentIndex);
 
-    if (oldScreen == prevScreenCandidate && oldSubScreen == 0) return;
+    int prevSubScreen = 0;
+    if (prevScreenCandidate == SCREEN_STOCK) {
+        prevSubScreen = max(0, min(config.stock_count, MAX_MULTI_ENTRIES) - 1);
+    } else if (prevScreenCandidate == SCREEN_CRYPTO) {
+        prevSubScreen = max(0, min(config.crypto_count, MAX_MULTI_ENTRIES) - 1);
+    } else if (prevScreenCandidate == SCREEN_CURRENCY) {
+        prevSubScreen = max(0, min(config.currency_count, MAX_MULTI_ENTRIES) - 1);
+    }
 
-    animateTransition(oldScreen, oldSubScreen, prevScreenCandidate, 0, state);
+    if (oldScreen == prevScreenCandidate && oldSubScreen == prevSubScreen) return;
+
+    animateTransition(oldScreen, oldSubScreen, prevScreenCandidate, prevSubScreen, state);
     currentScreen = prevScreenCandidate;
-    currentSubScreen = 0;
+    currentSubScreen = prevSubScreen;
 }
 
 void DisplayService::setContrast(bool dim) {
+    int target = dim ? CONTRAST_DIM : CONTRAST_MAX;
+    if (lastContrast == target) {
+        return;
+    }
     display.ssd1306_command(SSD1306_SETCONTRAST);
-    display.ssd1306_command(dim ? CONTRAST_DIM : CONTRAST_MAX);
+    display.ssd1306_command(target);
+    lastContrast = target;
 }
 
 int DisplayService::getNextAnimationEffect(uint16_t mask) {
@@ -2600,7 +2629,7 @@ void DisplayService::animateDissolve(int prev, int pSub, int next, int nSub, con
 void DisplayService::animateCurtain(int prev, int pSub, int next, int nSub, const AppState& state) {
   display.clearDisplay(); drawScreen(prev, state, pSub); memcpy(screenBufferOld, display.getBuffer(), 1024);
   display.clearDisplay(); drawScreen(next, state, nSub); memcpy(screenBufferNew, display.getBuffer(), 1024);
-  int maxRadius = 80; int step = 4; uint8_t* displayBuf = display.getBuffer();
+  int maxRadius = 64; int step = 4; uint8_t* displayBuf = display.getBuffer();
   for (int r = 0; r <= maxRadius; r += step) {
       int startX = 64 - r; if (startX < 0) startX = 0;
       int endX = 64 + r; if (endX > 128) endX = 128;

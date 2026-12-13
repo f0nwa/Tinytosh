@@ -1,5 +1,7 @@
 #include "JsonSerializer.h"
 
+#include "HardwareService.h"
+#include "IntervalLimits.h"
 #include "IssService.h"
 #include "PopulationService.h"
 #include "TimeService.h"
@@ -145,9 +147,13 @@ void JsonSerializer::populateConfigDoc(const Config& config, JsonObject configOb
 }
 
 String JsonSerializer::buildConfigJson(const Config& config) {
-    DynamicJsonDocument doc(3072);
+    DynamicJsonDocument doc(5120);
     JsonObject root = doc.to<JsonObject>();
     populateConfigDoc(config, root);
+    if (doc.overflowed()) {
+        Serial.println("JsonSerializer: Config JSON buffer overflow!");
+        return "";
+    }
     String output;
     serializeJson(doc, output);
     return output;
@@ -230,14 +236,14 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
         iss["visibility"] = state.iss.is_daylight ? "daylight" : "eclipsed";
     }
 
-    bool flightValid = (state.config.flight_mode == "closest") ? (state.flight.closest.callsign.length() > 0) : (state.flight.aircraft_count > 0);
-    if (flightValid) {
-        const FlightAircraft& c = (state.config.flight_mode == "closest") ? state.flight.closest : state.flight.aircraft[0];
+    const bool closestMode = state.config.flight_mode == "closest";
+    if (state.flight.hasAircraft(closestMode)) {
+        const FlightAircraft& c = closestMode ? state.flight.closest : state.flight.aircraft[0];
         JsonObject flight = status.createNestedObject("flight");
-        flight["count"] = state.flight.aircraft_count;
+        flight["count"] = state.flight.aircraftCount(closestMode);
         flight["callsign"] = c.callsign;
-        if (state.config.flight_mode == "closest") {
-            flight["route"] = c.has_route ? (c.origin_code + " &rarr; " + c.destination_code) : "N/A";
+        if (closestMode) {
+            flight["route"] = c.has_route ? (c.origin_code + " → " + c.destination_code) : "N/A";
         }
     }
 
@@ -333,21 +339,43 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
 bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
     DynamicJsonDocument doc(5120);
     DeserializationError error = deserializeJson(doc, jsonString);
-    if (error) return false;
+    if (error || !doc.is<JsonObject>()) return false;
+    return parseConfigObject(doc.as<JsonObject>(), state);
+}
+
+bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
+    if (doc.isNull()) return false;
 
     Config& config = state.config;
 
     if (doc.containsKey("hardware")) {
         JsonObject g = doc["hardware"];
-        if (g.containsKey("sda_pin")) config.sda_pin = g["sda_pin"];
-        if (g.containsKey("scl_pin")) config.scl_pin = g["scl_pin"];
-        if (g.containsKey("button_pin")) config.button_pin = g["button_pin"];
+        int nextSda = config.sda_pin;
+        int nextScl = config.scl_pin;
+        int nextBtn = config.button_pin;
+        if (g.containsKey("sda_pin")) {
+            int p = g["sda_pin"].as<int>();
+            if (HardwareService::isSafeGpioPin(p)) nextSda = p;
+        }
+        if (g.containsKey("scl_pin")) {
+            int p = g["scl_pin"].as<int>();
+            if (HardwareService::isSafeGpioPin(p)) nextScl = p;
+        }
+        if (g.containsKey("button_pin")) {
+            int p = g["button_pin"].as<int>();
+            if (HardwareService::isSafeGpioPin(p)) nextBtn = p;
+        }
+        if (nextSda != nextScl && nextSda != nextBtn && nextScl != nextBtn) {
+            config.sda_pin = nextSda;
+            config.scl_pin = nextScl;
+            config.button_pin = nextBtn;
+        }
         if (g.containsKey("button_type")) config.button_type = g["button_type"].as<String>();
     }
 
     if (doc.containsKey("general")) {
         JsonObject g = doc["general"];
-        if (g.containsKey("refresh_min")) config.refresh_interval_min = g["refresh_min"];
+        if (g.containsKey("refresh_min")) config.refresh_interval_min = IntervalLimits::clampGlobalSyncMinutes(g["refresh_min"].as<long>());
         if (g.containsKey("time_format")) config.time_format = g["time_format"].as<String>();
         if (g.containsKey("auto_detect")) config.auto_detect = g["auto_detect"] == 1;
         if (g.containsKey("latitude")) config.latitude = g["latitude"].as<float>();
@@ -395,7 +423,7 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
     if (doc.containsKey("screens")) {
         JsonObject g = doc["screens"];
         if (g.containsKey("auto_cycle")) config.screen_auto_cycle = g["auto_cycle"] == 1;
-        if (g.containsKey("interval_sec")) config.screen_interval_sec = g["interval_sec"];
+        if (g.containsKey("interval_sec")) config.screen_interval_sec = IntervalLimits::clampScreenIntervalSeconds(g["interval_sec"].as<long>());
         if (g.containsKey("anim_mask")) config.anim_mask = g["anim_mask"];
         if (g.containsKey("show_time")) config.show_time = g["show_time"] == 1;
         if (g.containsKey("show_calendar")) config.show_calendar = g["show_calendar"] == 1;
@@ -418,13 +446,26 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
         if (g.containsKey("hide_empty_flight")) config.hide_empty_flight = g["hide_empty_flight"] == 1;
         if (g.containsKey("order")) {
             String orderStr = g["order"].as<String>();
-            int idx = 0; int startPos = 0;
-            while (startPos < orderStr.length() && idx < NUM_SCREENS) {
+            bool seen[NUM_SCREENS] = {false};
+            int idx = 0;
+            int startPos = 0;
+            while (startPos < (int)orderStr.length() && idx < NUM_SCREENS) {
                 int commaPos = orderStr.indexOf(',', startPos);
-                if (commaPos == -1) {
-                    config.screen_order[idx++] = orderStr.substring(startPos).toInt(); break;
-                } else {
-                    config.screen_order[idx++] = orderStr.substring(startPos, commaPos).toInt(); startPos = commaPos + 1;
+                String token = (commaPos == -1) ? orderStr.substring(startPos) : orderStr.substring(startPos, commaPos);
+                token.trim();
+                if (token.length() > 0) {
+                    int screenId = token.toInt();
+                    if (screenId >= 0 && screenId < NUM_SCREENS && !seen[screenId]) {
+                        config.screen_order[idx++] = screenId;
+                        seen[screenId] = true;
+                    }
+                }
+                if (commaPos == -1) break;
+                startPos = commaPos + 1;
+            }
+            for (int s = 0; s < NUM_SCREENS && idx < NUM_SCREENS; s++) {
+                if (!seen[s]) {
+                    config.screen_order[idx++] = s;
                 }
             }
         }
@@ -442,7 +483,7 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
         if (g.containsKey("temp_unit")) config.temp_unit = g["temp_unit"].as<String>();
         if (g.containsKey("round_temps")) config.round_temps = g["round_temps"] == 1;
         if (g.containsKey("show_header")) config.weather_show_header = g["show_header"] == 1;
-        if (g.containsKey("custom_sync_min")) config.custom_weather_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_weather_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
         if (g.containsKey("values")) {
             JsonArray arr = g["values"].as<JsonArray>();
             for (int i = 0; i < 6; i++) config.weather_values[i] = "";
@@ -455,7 +496,7 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
         JsonObject g = doc["aqi"];
         if (g.containsKey("type")) config.aqi_type = g["type"].as<String>();
         if (g.containsKey("show_header")) config.aqi_show_header = g["show_header"] == 1;
-        if (g.containsKey("custom_sync_min")) config.custom_aqi_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_aqi_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
         if (g.containsKey("values")) {
             JsonArray arr = g["values"].as<JsonArray>();
             for (int i = 0; i < 6; i++) config.aqi_values[i] = "";
@@ -478,17 +519,23 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
         JsonObject g = doc["iss"];
         if (g.containsKey("mode")) config.iss_mode = g["mode"].as<String>();
         if (g.containsKey("units")) config.iss_units = g["units"].as<String>();
-        if (g.containsKey("custom_sync_min")) config.custom_iss_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_iss_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
     }
 
     if (doc.containsKey("flight")) {
         JsonObject g = doc["flight"];
-        if (g.containsKey("mode")) config.flight_mode = g["mode"].as<String>();
-        if (g.containsKey("radius_nm")) config.flight_radius_nm = g["radius_nm"];
+        if (g.containsKey("mode")) {
+            String mode = g["mode"].as<String>();
+            if (mode != config.flight_mode) {
+                state.flight.invalidateAircraft();
+                config.flight_mode = mode;
+            }
+        }
+        if (g.containsKey("radius_nm")) config.flight_radius_nm = constrain(g["radius_nm"].as<int>(), 1, 250);
         if (g.containsKey("units")) config.flight_units = g["units"].as<String>();
         if (g.containsKey("primary_info")) config.flight_primary_info = g["primary_info"].as<String>();
         if (g.containsKey("secondary_info")) config.flight_secondary_info = g["secondary_info"].as<String>();
-        if (g.containsKey("custom_sync_min")) config.custom_flight_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_flight_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
     }
 
     if (doc.containsKey("population")) {
@@ -500,45 +547,89 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
     if (doc.containsKey("stocks")) {
         JsonObject g = doc["stocks"];
         if (g.containsKey("fn")) config.stock_fn = g["fn"] == 1;
-        if (g.containsKey("custom_sync_min")) config.custom_stock_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_stock_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
         if (g.containsKey("symbols")) {
             JsonArray arr = g["symbols"].as<JsonArray>();
+            String prevSymbols[MAX_MULTI_ENTRIES];
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) prevSymbols[i] = config.stock_symbols[i];
             config.stock_count = 0;
-            for (JsonVariant v : arr) if (config.stock_count < MAX_MULTI_ENTRIES) config.stock_symbols[config.stock_count++] = v.as<String>();
+            for (JsonVariant v : arr) {
+                if (config.stock_count < MAX_MULTI_ENTRIES) {
+                    config.stock_symbols[config.stock_count++] = v.as<String>();
+                }
+            }
             if (config.stock_count == 0) { config.stock_symbols[0] = "AAPL"; config.stock_count = 1; }
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                if (i >= config.stock_count || config.stock_symbols[i] != prevSymbols[i]) {
+                    state.stocks[i].price = NAN;
+                    state.stocks[i].percent_change = NAN;
+                    state.stocks[i].updated = false;
+                }
+            }
         }
     }
 
     if (doc.containsKey("crypto")) {
         JsonObject g = doc["crypto"];
         if (g.containsKey("fn")) config.crypto_fn = g["fn"] == 1;
-        if (g.containsKey("custom_sync_min")) config.custom_crypto_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_crypto_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
         if (g.containsKey("ids")) {
             JsonArray arr = g["ids"].as<JsonArray>();
+            int prevIds[MAX_MULTI_ENTRIES];
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) prevIds[i] = config.crypto_ids[i];
             config.crypto_count = 0;
-            for (JsonVariant v : arr) if (config.crypto_count < MAX_MULTI_ENTRIES) config.crypto_ids[config.crypto_count++] = v.as<int>();
+            for (JsonVariant v : arr) {
+                if (config.crypto_count < MAX_MULTI_ENTRIES) {
+                    config.crypto_ids[config.crypto_count++] = v.as<int>();
+                }
+            }
             if (config.crypto_count == 0) { config.crypto_ids[0] = 90; config.crypto_count = 1; }
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                if (i >= config.crypto_count || config.crypto_ids[i] != prevIds[i]) {
+                    state.cryptos[i].price_usd = NAN;
+                    state.cryptos[i].percent_change_24h = NAN;
+                    state.cryptos[i].updated = false;
+                }
+            }
         }
     }
 
     if (doc.containsKey("currency")) {
         JsonObject g = doc["currency"];
         if (g.containsKey("fn")) config.currency_fn = g["fn"] == 1;
-        if (g.containsKey("custom_sync_min")) config.custom_currency_int_min = g["custom_sync_min"];
+        if (g.containsKey("custom_sync_min")) config.custom_currency_int_min = IntervalLimits::clampCustomSyncMinutes(g["custom_sync_min"].as<long>());
         if (g.containsKey("bases")) {
             JsonArray arrB = g["bases"].as<JsonArray>();
             JsonArray arrT = g["targets"].as<JsonArray>();
             JsonArray arrM = g["multipliers"].as<JsonArray>();
+            String prevBases[MAX_MULTI_ENTRIES];
+            String prevTargets[MAX_MULTI_ENTRIES];
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                prevBases[i] = config.currency_bases[i];
+                prevTargets[i] = config.currency_targets[i];
+            }
             config.currency_count = 0;
-            for (int i = 0; i < arrB.size(); i++) {
+            for (int i = 0; i < (int)arrB.size(); i++) {
                 if (config.currency_count < MAX_MULTI_ENTRIES) {
-                    config.currency_bases[config.currency_count] = arrB[i].as<String>();
-                    config.currency_targets[config.currency_count] = arrT[i].as<String>();
-                    config.currency_multipliers[config.currency_count] = arrM[i].as<int>();
+                    String base = arrB[i].as<String>();
+                    String target = (i < (int)arrT.size()) ? arrT[i].as<String>() : "eur";
+                    int mult = (i < (int)arrM.size()) ? arrM[i].as<int>() : 1;
+                    if (base.length() == 0) base = "usd";
+                    if (target.length() == 0) target = "eur";
+                    if (mult <= 0) mult = 1;
+                    config.currency_bases[config.currency_count] = base;
+                    config.currency_targets[config.currency_count] = target;
+                    config.currency_multipliers[config.currency_count] = mult;
                     config.currency_count++;
                 }
             }
             if (config.currency_count == 0) { config.currency_bases[0] = "usd"; config.currency_targets[0] = "eur"; config.currency_multipliers[0] = 1; config.currency_count = 1; }
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                if (i >= config.currency_count || config.currency_bases[i] != prevBases[i] || config.currency_targets[i] != prevTargets[i]) {
+                    state.currencies[i].rate = NAN;
+                    state.currencies[i].updated = false;
+                }
+            }
         }
     }
 
@@ -566,7 +657,7 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
     if (!config.show_moon) { state.moon.rise_mins = -1; state.moon.set_mins = -1; state.moon.curphase = "N/A"; state.moon.fracillum = -1; state.moon.last_fetch_yday = -1; }
     if (!config.show_population) { state.population.world_pop_base = -1; state.population.country_pop_base = -1; state.population.last_fetch_yday = -1; }
     if (!config.show_pc) { state.pc.cpu_percent = 0; state.pc.net_down_kb = 0; state.pc.mem_percent = 0; state.pc.disk_percent = 0; }
-    if (!config.show_flight) { state.flight.closest = FlightAircraft(); state.flight.aircraft_count = 0; }
+    if (!config.show_flight) state.flight.invalidateAircraft();
 
     // Array Wipes
     if (!config.show_crypto) {

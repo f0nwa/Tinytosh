@@ -7,10 +7,12 @@ public:
     void recordInteraction();
 
     bool isLatched() const;
+    bool isDisplayCleared() const;
+    void setDisplayCleared(bool cleared);
     bool wasScreenOff(int activeAction) const;
     bool isTemporarilyAwake(int activeAction) const;
     bool isScreenOffAction(int activeAction) const;
-    bool update(int activeAction, bool isOnFirstEnabledScreen);
+    bool update(int activeAction, bool isOnFirstEnabledScreen, bool allowLatchImmediately = false);
     void reset();
     unsigned long getRefreshIntervalMs(int activeAction) const;
     bool isRedrawDue(unsigned long refreshIntervalMs) const;
@@ -18,6 +20,7 @@ public:
 
 private:
     bool nightModeLatched = false;
+    bool displayCleared = false;
     unsigned long lastInteractionTime = 0;
     unsigned long lastScreenUpdate = 0;
 

@@ -42,7 +42,11 @@ int main() {
     assert(std::string(weatherDescription(0, true)) == "Ясно");
     assert(std::string(weatherDescription(2, true)) == "Облачно");
     assert(std::string(weatherDescription(61, true)) == "Дождь");
+    assert(std::string(weatherDescription(80, true)) == "Дождь");
+    assert(std::string(weatherDescription(82, false)) == "Rain");
     assert(std::string(weatherDescription(73, true)) == "Снег");
+    assert(std::string(weatherDescription(85, true)) == "Снег");
+    assert(std::string(weatherDescription(86, false)) == "Snow");
     assert(std::string(weatherDescription(95, true)) == "Гроза");
     assert(std::string(weatherDescription(0, false)) == "Clear Sky");
 

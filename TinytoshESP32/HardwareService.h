@@ -13,6 +13,10 @@ public:
     void begin(Config& config);
     void tick();
 
+    static bool isSafeGpioPin(int pin) {
+        return (pin >= 0 && pin <= 10) || pin == 20 || pin == 21;
+    }
+
 private:
     static const int MIN_GPIO_PIN = 0;
     static const int MAX_GPIO_PIN = 21;

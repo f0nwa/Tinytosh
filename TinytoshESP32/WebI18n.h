@@ -106,6 +106,8 @@ static const char WEB_I18N_SCRIPT[] PROGMEM = R"rawliteral(
     "Pressure": "Давление",
     "Visibility": "Видимость",
     "Extra Values (up to 6):": "Дополнительные параметры (до 6):",
+    "Extra Values (up to 3):": "Дополнительные параметры (до 3):",
+    "No holiday data": "Нет данных о праздниках",
     "Nitrogen Dioxide": "Диоксид азота (NO2)",
     "Carbon Monoxide": "Угарный газ (CO)",
     "Carbon Dioxide": "Углекислый газ (CO2)",
@@ -178,7 +180,8 @@ static const char WEB_I18N_SCRIPT[] PROGMEM = R"rawliteral(
     "Velocity": "Скорость",
     "Distance": "Дистанция",
     "Route": "Маршрут",
-    "Track": "Курс / трек",
+    "Track (°)": "Курс (°)",
+    "Track": "Трек",
     "Type": "Тип",
     "None": "Нет",
     "Population Screen": "Экран населения",
@@ -253,6 +256,7 @@ static const char WEB_I18N_SCRIPT[] PROGMEM = R"rawliteral(
     "Update complete! Rebooting...": "Обновление завершено! Перезагрузка…",
     "Update failed: ": "Ошибка обновления: ",
     "Please select a .bin file first.": "Сначала выберите файл .bin.",
+    "The firmware file does not fit in the OTA partition.": "Файл прошивки не помещается в раздел OTA.",
     "Uploading firmware...": "Загрузка прошивки…",
     "Update failed: network error": "Ошибка обновления: сбой сети",
     "Index": "индекс",
@@ -299,8 +303,7 @@ static const char WEB_I18N_SCRIPT[] PROGMEM = R"rawliteral(
     " km/h": " км/ч",
     " hPa": " гПа",
     " km": " км",
-    " KB/s": " КБ/с",
-    "m": "м"
+    " KB/s": " КБ/с"
   };
 
   window.currentUiLang = 'en';

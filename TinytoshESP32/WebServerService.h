@@ -2,7 +2,7 @@
 #define WEB_SERVER_SERVICE_H
 
 #include <WebServer.h>
-#include <WiFiManager.h>
+#include "OtaTransfer.h"
 #include "structs.h"
 
 typedef void (*ConfigSaveCallback)();
@@ -15,6 +15,7 @@ public:
     void setAppState(AppState* appState);
     
     void handleRoot();
+    void handleStyleCss();
     void handleI18nScript();
     void handleLang();
     void handleOtaCheck();
@@ -36,11 +37,21 @@ private:
     static const int HTTP_FORBIDDEN = 403;
     static constexpr const char* LOCAL_DOMAIN_NAME = "tinytosh";
 
+    void startOtaUpload(size_t expectedSize, bool allowUnknownSize);
+    void writeOtaUpload(uint8_t* data, size_t bytes);
+    void finishOtaUploadInput();
+    void failOtaUpload(const char* error);
+    void sendOtaError(int status, const String& error, bool includeVersion = false);
+    void finishOtaAndReboot();
+
     WebServer server;
-    WiFiManager wm;
     ConfigSaveCallback saveCallback;
     
     AppState* state;
+    OtaTransfer otaUpload;
+    unsigned long otaUploadStarted = 0;
+    const char* otaUploadError = nullptr;
+    bool otaErrorSent = false;
 };
 
 #endif

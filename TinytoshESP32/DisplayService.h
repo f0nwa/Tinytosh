@@ -60,6 +60,7 @@ private:
 
     int currentScreen = 0;
     int currentSubScreen = 0;
+    int lastContrast = -1;
 
     static const int CONTRAST_DIM = 1;
     static const int CONTRAST_MAX = 255;

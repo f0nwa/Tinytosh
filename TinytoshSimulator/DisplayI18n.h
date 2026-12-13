@@ -192,8 +192,8 @@ inline const char* weatherDescription(int wmoCode, bool ru) {
     if (wmoCode == 0) return ru ? "Ясно" : "Clear Sky";
     if (wmoCode >= 1 && wmoCode <= 3) return ru ? "Облачно" : "Cloudy";
     if (wmoCode >= 45 && wmoCode <= 48) return ru ? "Туман" : "Fog";
-    if (wmoCode >= 51 && wmoCode <= 67) return ru ? "Дождь" : "Rain";
-    if (wmoCode >= 71 && wmoCode <= 77) return ru ? "Снег" : "Snow";
+    if ((wmoCode >= 51 && wmoCode <= 67) || (wmoCode >= 80 && wmoCode <= 82)) return ru ? "Дождь" : "Rain";
+    if ((wmoCode >= 71 && wmoCode <= 77) || (wmoCode >= 85 && wmoCode <= 86)) return ru ? "Снег" : "Snow";
     if (wmoCode >= 95) return ru ? "Гроза" : "Thunder";
     return ru ? "Неизвестно" : "Unknown";
 }

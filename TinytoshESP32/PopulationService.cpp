@@ -48,6 +48,7 @@ bool PopulationService::fetchIndicator(String countryCode, String indicator, lon
 
 bool PopulationService::fetchPopulation(const Config& config, PopulationData& data) {
     bool anySuccess = false;
+    bool allRequestedOk = true;
     
     if (config.pop_show_world) {
         long long pop = 0; double growth = 0.0; int year = 0;
@@ -56,9 +57,13 @@ bool PopulationService::fetchPopulation(const Config& config, PopulationData& da
             data.world_pop_base = pop;
             data.world_year = year;
             anySuccess = true;
+        } else {
+            allRequestedOk = false;
         }
         if (fetchIndicator("WLD", "SP.POP.GROW", pop, growth, year)) {
             data.world_growth = growth;
+        } else {
+            allRequestedOk = false;
         }
     }
     
@@ -69,20 +74,27 @@ bool PopulationService::fetchPopulation(const Config& config, PopulationData& da
             data.country_pop_base = pop;
             data.country_year = year;
             anySuccess = true;
+        } else {
+            allRequestedOk = false;
         }
         if (fetchIndicator(config.country_code, "SP.POP.GROW", pop, growth, year)) {
             data.country_growth = growth;
+        } else {
+            allRequestedOk = false;
         }
     }
     
     if (anySuccess) {
-        time_t now = time(nullptr);
-        struct tm timeinfo;
-        localtime_r(&now, &timeinfo);
-        data.last_fetch_yday = timeinfo.tm_yday;
+        if (allRequestedOk) {
+            time_t now = time(nullptr);
+            struct tm timeinfo;
+            if (localtime_r(&now, &timeinfo) && timeinfo.tm_year >= 120) {
+                data.last_fetch_yday = timeinfo.tm_yday;
+            }
+        }
         
-        Serial.printf("PopulationService: Success! World: %lld (%.2f%%) Country: %lld (%.2f%%)\n", 
-            data.world_pop_base, data.world_growth, data.country_pop_base, data.country_growth);
+        Serial.printf("PopulationService: Success! World: %lld (%.2f%%) Country: %lld (%.2f%%) (complete=%d)\n", 
+            data.world_pop_base, data.world_growth, data.country_pop_base, data.country_growth, allRequestedOk ? 1 : 0);
         return true;
     }
     

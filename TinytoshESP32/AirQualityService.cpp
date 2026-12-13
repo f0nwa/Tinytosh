@@ -50,17 +50,22 @@ bool AirQualityService::fetchAirQuality(const Config& config, AirQualityData &da
 
     if (!error) {
       JsonObject current = doc["current"];
+      if (current.isNull() || current[typeParam].isNull()) {
+        Serial.println("AirQualityService: Missing required fields in Open-Meteo JSON.");
+        http.end();
+        return false;
+      }
       data.aqi = current[typeParam].as<int>();
-      data.pm25 = wantPm25 ? current["pm2_5"].as<float>() : NAN;
-      data.pm10 = wantPm10 ? current["pm10"].as<float>() : NAN;
-      data.no2 = wantNo2 ? current["nitrogen_dioxide"].as<float>() : NAN;
-      data.co = wantCo ? current["carbon_monoxide"].as<float>() : NAN;
-      data.co2 = wantCo2 ? current["carbon_dioxide"].as<float>() : NAN;
-      data.so2 = wantSo2 ? current["sulphur_dioxide"].as<float>() : NAN;
-      data.o3 = wantO3 ? current["ozone"].as<float>() : NAN;
-      data.dust = wantDust ? current["dust"].as<float>() : NAN;
-      data.uv = wantUv ? current["uv_index"].as<float>() : NAN;
-      data.ch4 = wantCh4 ? current["methane"].as<float>() : NAN;
+      data.pm25 = (wantPm25 && !current["pm2_5"].isNull()) ? current["pm2_5"].as<float>() : NAN;
+      data.pm10 = (wantPm10 && !current["pm10"].isNull()) ? current["pm10"].as<float>() : NAN;
+      data.no2 = (wantNo2 && !current["nitrogen_dioxide"].isNull()) ? current["nitrogen_dioxide"].as<float>() : NAN;
+      data.co = (wantCo && !current["carbon_monoxide"].isNull()) ? current["carbon_monoxide"].as<float>() : NAN;
+      data.co2 = (wantCo2 && !current["carbon_dioxide"].isNull()) ? current["carbon_dioxide"].as<float>() : NAN;
+      data.so2 = (wantSo2 && !current["sulphur_dioxide"].isNull()) ? current["sulphur_dioxide"].as<float>() : NAN;
+      data.o3 = (wantO3 && !current["ozone"].isNull()) ? current["ozone"].as<float>() : NAN;
+      data.dust = (wantDust && !current["dust"].isNull()) ? current["dust"].as<float>() : NAN;
+      data.uv = (wantUv && !current["uv_index"].isNull()) ? current["uv_index"].as<float>() : NAN;
+      data.ch4 = (wantCh4 && !current["methane"].isNull()) ? current["methane"].as<float>() : NAN;
       data.status = getAQIDescription(data.aqi, config.aqi_type == "EU");
 
       Serial.printf("AirQualityService: Success! %s AQI: %d (%s)\n", config.aqi_type.c_str(), data.aqi, data.status.c_str());

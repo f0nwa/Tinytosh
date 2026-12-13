@@ -5,11 +5,13 @@ on:
     branches: ["main"]
     paths:
       - "TinytoshESP32/**"
+      - "TinytoshSimulator/**"
       - "tests/**"
       - ".github/workflows/build-firmware.yml"
   pull_request:
     paths:
       - "TinytoshESP32/**"
+      - "TinytoshSimulator/**"
       - "tests/**"
   workflow_dispatch:
 
@@ -54,6 +56,12 @@ jobs:
           cp TinytoshESP32/.pio/build/esp32-c3-supermini-ru/firmware.bin dist-firmware/app-ru.bin
           ls -lh dist-firmware/
 
+      - name: Build Simulator (EN & RU)
+        run: |
+          set -euo pipefail
+          diff -u TinytoshESP32/DisplayI18n.h TinytoshSimulator/DisplayI18n.h
+          pio run -d TinytoshSimulator -e seeed_xiao_esp32c3 -e seeed_xiao_esp32c3_ru
+
       - name: Run C++ host tests
         run: |
           set -euo pipefail
@@ -61,6 +69,10 @@ jobs:
           c++ -std=c++17 -Wall -Wextra tests/display_i18n_test.cpp -o /tmp/display_i18n_test && /tmp/display_i18n_test
           c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/location_response_test.cpp -o /tmp/location_response_test && /tmp/location_response_test
           c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/moon_response_test.cpp -o /tmp/moon_response_test && /tmp/moon_response_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/ota_transfer_test.cpp -o /tmp/ota_transfer_test && /tmp/ota_transfer_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/interval_limits_test.cpp -o /tmp/interval_limits_test && /tmp/interval_limits_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/daylight_request_test.cpp -o /tmp/daylight_request_test && /tmp/daylight_request_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/radar_geometry_test.cpp -o /tmp/radar_geometry_test && /tmp/radar_geometry_test
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4

@@ -9,13 +9,14 @@ String WeatherService::getWeatherDescription(int wmo_code) {
     if (wmo_code == 0) return "Clear Sky";
     if (wmo_code >= 1 && wmo_code <= 3) return "Cloudy";
     if (wmo_code >= 45 && wmo_code <= 48) return "Fog";
-    if (wmo_code >= 51 && wmo_code <= 67) return "Rain";
-    if (wmo_code >= 71 && wmo_code <= 77) return "Snow";
+    if ((wmo_code >= 51 && wmo_code <= 67) || (wmo_code >= 80 && wmo_code <= 82)) return "Rain";
+    if ((wmo_code >= 71 && wmo_code <= 77) || (wmo_code >= 85 && wmo_code <= 86)) return "Snow";
     if (wmo_code >= 95) return "Thunder";
     return "Unknown";
 }
 
 String WeatherService::getWeatherIcon(int wmo_code) {
+  if (wmo_code < 0) return "❓";
   if (wmo_code == 0) return "☀️"; 
   if (wmo_code == 1 || wmo_code == 2 || wmo_code == 3) return "🌤️"; 
   if (wmo_code <= 48) return "🌫️"; 
@@ -74,23 +75,28 @@ bool WeatherService::fetchWeather(const Config& config, WeatherData& data, const
 
     if (!error) {
       JsonObject cur = doc["current"];
+      if (cur.isNull() || cur["temperature_2m"].isNull() || cur["weather_code"].isNull()) {
+        Serial.println("WeatherService: Missing required fields in Open-Meteo JSON.");
+        http.end();
+        return false;
+      }
       float temp_c = cur["temperature_2m"].as<float>();
       data.temp = (config.temp_unit == "F") ? temp_c * 1.8 + 32 : temp_c;
 
-      if (wantFeels) {
+      if (wantFeels && !cur["apparent_temperature"].isNull()) {
           float apparent_temp_c = cur["apparent_temperature"].as<float>();
           data.apparent_temperature = (config.temp_unit == "F") ? apparent_temp_c * 1.8 + 32 : apparent_temp_c;
       } else {
           data.apparent_temperature = NAN;
       }
-      data.humidity = wantHumidity ? cur["relative_humidity_2m"].as<int>() : 0;
-      data.wind_speed = wantWind ? cur["wind_speed_10m"].as<float>() : NAN;
-      data.precipitation_probability = wantPrecipitation ? cur["precipitation_probability"].as<float>() : NAN;
-      data.pressure = wantPressure ? cur["surface_pressure"].as<float>() : NAN;
-      data.visibility = wantVisibility ? cur["visibility"].as<float>() : NAN;
+      data.humidity = (wantHumidity && !cur["relative_humidity_2m"].isNull()) ? cur["relative_humidity_2m"].as<int>() : 0;
+      data.wind_speed = (wantWind && !cur["wind_speed_10m"].isNull()) ? cur["wind_speed_10m"].as<float>() : NAN;
+      data.precipitation_probability = (wantPrecipitation && !cur["precipitation_probability"].isNull()) ? cur["precipitation_probability"].as<float>() : NAN;
+      data.pressure = (wantPressure && !cur["surface_pressure"].isNull()) ? cur["surface_pressure"].as<float>() : NAN;
+      data.visibility = (wantVisibility && !cur["visibility"].isNull()) ? cur["visibility"].as<float>() : NAN;
 
       data.weather_code = cur["weather_code"].as<int>();
-      data.is_day = cur["is_day"].as<bool>();
+      data.is_day = cur["is_day"].isNull() ? true : cur["is_day"].as<bool>();
       data.update_time = updateTime;
 
       Serial.printf("WeatherService: Success! Temp: %.1f%s, Code: %d\n", data.temp, config.temp_unit.c_str(), data.weather_code);

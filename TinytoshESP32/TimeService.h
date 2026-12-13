@@ -2,6 +2,7 @@
 #define TIME_SERVICE_H
 
 #include <Arduino.h>
+#include <time.h>
 
 #include "structs.h"
 
@@ -10,6 +11,7 @@ public:
     TimeService();
     void syncNTP(const String& ianaTimezone);
     bool fetchLocationData(Config& config);
+    static bool tryGetLocalTime(struct tm& timeinfo);
     static String getCurrentTimeShort(String format);
     static String getCurrentTime(String format);
     static String getFullDate(const String& lang = "en");

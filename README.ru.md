@@ -96,7 +96,7 @@ pio run -d TinytoshESP32
 Параметры платы в меню `Tools`:
 * **Board:** `ESP32C3 Dev Module`
 * **USB CDC On Boot:** `Enabled`
-* **Partition Scheme:** `Huge APP (3MB No OTA/1MB SPIFFS)`
+* **Partition Scheme:** `Huge APP (3MB No OTA/1MB SPIFFS)` *(сборка в Arduino IDE работает без OTA; для двухслотового OTA по `partitions_ota.csv` используйте PlatformIO)*
 
 ### 2. Десктопное приложение PC Bridge (`TinytoshPC/`)
 *Rust + Tauri 2 (Windows, macOS, Linux).*
@@ -125,6 +125,10 @@ npm run tauri build
 Файлы STL / 3MF и список комплектующих: [**скачать 3D-модели на MakerWorld**](https://makerworld.com/en/models/2270326-tinytosh-mini-retro-pc-smart-wifi-display-esp32#profileId-2474693).
 
 ---
+
+## История изменений форка
+
+Нововведения, исправления исходных дефектов и результаты проверок собраны в [чейнджлоге Tinytosh](docs/CHANGELOG.md).
 
 ## 📄 Лицензия
 

@@ -147,10 +147,14 @@ void TimeService::syncNTP(const String& ianaTimezone) {
   }
 }
 
+bool TimeService::tryGetLocalTime(struct tm& timeinfo) {
+  const time_t now = time(nullptr);
+  return localtime_r(&now, &timeinfo) && timeinfo.tm_year > 2016 - 1900;
+}
+
 String TimeService::getCurrentTimeShort(String format) {
-    time_t now = time(nullptr);
     struct tm timeinfo;
-    localtime_r(&now, &timeinfo);
+    if (!tryGetLocalTime(timeinfo)) return "--:--";
     
     char time_str[12];
     if (format == "12") {
@@ -162,9 +166,8 @@ String TimeService::getCurrentTimeShort(String format) {
 }
 
 String TimeService::getCurrentTime(String format) {
-    time_t now = time(nullptr);
     struct tm timeinfo;
-    localtime_r(&now, &timeinfo);
+    if (!tryGetLocalTime(timeinfo)) return "N/A";
     
     char time_str[24];
     if (format == "12") {
@@ -178,7 +181,7 @@ String TimeService::getCurrentTime(String format) {
 String TimeService::getFullDate(const String& lang) {
   bool ru = DisplayI18n::isRussian(lang.c_str());
   struct tm timeinfo;
-  if (!getLocalTime(&timeinfo)) return DisplayI18n::text(DisplayI18n::TextKey::NoDate, ru);
+  if (!tryGetLocalTime(timeinfo)) return DisplayI18n::text(DisplayI18n::TextKey::NoDate, ru);
   return String(DisplayI18n::formatFullDate(timeinfo, ru).c_str());
 }
 
@@ -213,9 +216,14 @@ String TimeService::formatDurationMins(int mins) {
 
 int TimeService::parseTimeToMinsFromMidnight(String apiTime, String format) {
   if (format == "24") {
-    if (apiTime.length() < 5) return -1;
-    int hour = apiTime.substring(0, 2).toInt();
-    int minute = apiTime.substring(3, 5).toInt();
+    int colonIdx = apiTime.indexOf(':');
+    if (colonIdx <= 0 || colonIdx + 1 >= (int)apiTime.length()) return -1;
+    int secondColon = apiTime.indexOf(':', colonIdx + 1);
+    String hourStr = apiTime.substring(0, colonIdx);
+    String minStr = (secondColon != -1) ? apiTime.substring(colonIdx + 1, secondColon) : apiTime.substring(colonIdx + 1);
+    int hour = hourStr.toInt();
+    int minute = minStr.toInt();
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return -1;
     return hour * 60 + minute;
   } else if (format == "12") {
     if (apiTime.length() < 8) return -1; 
@@ -253,13 +261,9 @@ int TimeService::parseDurationToMins(String apiDuration) {
 }
 
 bool TimeService::isTimeInWindow(int currentMins, const String& startStr, const String& endStr) {
-  int startH = startStr.substring(0, 2).toInt();
-  int startM = startStr.substring(3, 5).toInt();
-  int startMins = startH * 60 + startM;
-
-  int endH = endStr.substring(0, 2).toInt();
-  int endM = endStr.substring(3, 5).toInt();
-  int endMins = endH * 60 + endM;
+  int startMins = parseTimeToMinsFromMidnight(startStr, "24");
+  int endMins = parseTimeToMinsFromMidnight(endStr, "24");
+  if (startMins < 0 || endMins < 0 || startMins == endMins) return false;
 
   if (startMins < endMins) return (currentMins >= startMins && currentMins < endMins);
   else return (currentMins >= startMins || currentMins < endMins);
@@ -269,7 +273,7 @@ int TimeService::getActiveNightAction(const Config& config) {
   if (!config.night_mode) return -1;
 
   struct tm timeinfo;
-  if (!getLocalTime(&timeinfo)) return -1;
+  if (!tryGetLocalTime(timeinfo)) return -1;
   int currentMins = timeinfo.tm_hour * 60 + timeinfo.tm_min;
 
   if (config.night_action == 3) {

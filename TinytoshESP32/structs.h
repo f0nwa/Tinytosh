@@ -8,7 +8,7 @@
 #endif
 
 #ifndef TINYTOSH_FW_VERSION
-#define TINYTOSH_FW_VERSION "1.1.5-ru.4"
+#define TINYTOSH_FW_VERSION "1.1.5-ru.5"
 #endif
 
 const int MAX_MULTI_ENTRIES = 5;
@@ -224,7 +224,7 @@ struct WeatherData {
   float wind_speed = NAN;
   int humidity = 0;
   int weather_code = -1;
-  bool is_day = NAN;
+  bool is_day = true;
   float precipitation_probability = NAN;
   float pressure = NAN;
   float visibility = NAN;
@@ -291,33 +291,33 @@ struct PopulationData {
 struct StockData {
   String symbol;
   String name;
-  float price;
-  float previous_close;
-  float percent_change;
+  float price = NAN;
+  float previous_close = NAN;
+  float percent_change = NAN;
   bool updated = false;
 };
 
 struct CryptoData {
   String name;
   String symbol;
-  float price_usd;
-  float percent_change_24h;
+  float price_usd = NAN;
+  float percent_change_24h = NAN;
   bool updated = false;
 };
 
 struct CurrencyData {
   String base;
   String target;
-  float rate;
+  float rate = NAN;
   String date;
   bool updated = false;
 };
 
 struct PcStats {
-  float cpu_percent;
-  float mem_percent;
-  float disk_percent;
-  float net_down_kb;
+  float cpu_percent = 0.0f;
+  float mem_percent = 0.0f;
+  float disk_percent = 0.0f;
+  float net_down_kb = 0.0f;
   unsigned long last_update = 0;
   bool is_wifi = false;
 };
@@ -367,13 +367,27 @@ struct FlightAircraft {
 
 struct FlightData {
   FlightAircraft aircraft[MAX_RADAR_AIRCRAFT];
-  int aircraft_count = 0;
+  int radar_aircraft_count = 0;
 
   FlightAircraft closest;
+  int nearby_aircraft_count = 0;
   String origin_city = "";
   String destination_city = "";
   String aircraft_manufacturer = "";
   String aircraft_type = "";
+
+  int aircraftCount(bool closestMode) const {
+    return closestMode ? nearby_aircraft_count : radar_aircraft_count;
+  }
+
+  bool hasAircraft(bool closestMode) const {
+    return aircraftCount(closestMode) > 0 && (!closestMode || closest.callsign.length() > 0);
+  }
+
+  void invalidateAircraft() {
+    radar_aircraft_count = 0;
+    nearby_aircraft_count = 0;
+  }
 };
 
 struct CountryOption {
@@ -483,7 +497,7 @@ inline constexpr StockOption topStocks[] = {
 
   // Finance, FinTech & Crypto Proxies
   {"JPMorgan Chase", "JPM"}, {"Visa Inc.", "V"}, {"Mastercard Inc.", "MA"},
-  {"Bank of America", "BAC"}, {"Berkshire Hathaway", "BRK.B"}, {"Wells Fargo", "WFC"},
+  {"Bank of America", "BAC"}, {"Berkshire Hathaway", "BRK-B"}, {"Wells Fargo", "WFC"},
   {"Goldman Sachs", "GS"}, {"Morgan Stanley", "MS"}, {"American Express", "AXP"},
   {"PayPal Holdings", "PYPL"}, {"Block Inc. (Square)", "SQ"}, {"Coinbase Global", "COIN"},
   {"MicroStrategy", "MSTR"},

@@ -11,6 +11,14 @@ bool NightModeService::isLatched() const {
     return nightModeLatched;
 }
 
+bool NightModeService::isDisplayCleared() const {
+    return displayCleared;
+}
+
+void NightModeService::setDisplayCleared(bool cleared) {
+    displayCleared = cleared;
+}
+
 bool NightModeService::isScreenOffAction(int activeAction) const {
     return nightModeLatched && activeAction == 2;
 }
@@ -23,7 +31,7 @@ bool NightModeService::isTemporarilyAwake(int activeAction) const {
     return isScreenOffAction(activeAction) && (millis() - lastInteractionTime < NIGHT_WAKE_DURATION_MS);
 }
 
-bool NightModeService::update(int activeAction, bool isOnFirstEnabledScreen) {
+bool NightModeService::update(int activeAction, bool isOnFirstEnabledScreen, bool allowLatchImmediately) {
     bool nightScheduleActive = (activeAction != -1);
     bool justExited = false;
 
@@ -31,12 +39,13 @@ bool NightModeService::update(int activeAction, bool isOnFirstEnabledScreen) {
         if (nightModeLatched) {
             Serial.println("☀️ Morning reached: Exiting Night Mode and resuming normal operation.");
             nightModeLatched = false;
+            displayCleared = false;
             lastScreenUpdate = 0;
             justExited = true;
         }
     } else if (!nightModeLatched) {
-        if (isOnFirstEnabledScreen) {
-            Serial.println("🌙 Night Mode Latched: Reached the primary screen. Applying night settings.");
+        if (isOnFirstEnabledScreen || allowLatchImmediately) {
+            Serial.println("🌙 Night Mode Latched: Applying night settings.");
             nightModeLatched = true;
             lastScreenUpdate = 0;
             lastInteractionTime = millis() - NIGHT_WAKE_DURATION_MS;
@@ -48,10 +57,13 @@ bool NightModeService::update(int activeAction, bool isOnFirstEnabledScreen) {
 
 void NightModeService::reset() {
     nightModeLatched = false;
+    displayCleared = false;
+    lastScreenUpdate = 0;
 }
 
 unsigned long NightModeService::getRefreshIntervalMs(int activeAction) const {
     if (!nightModeLatched) return NORMAL_REFRESH_MS;
+    if (isTemporarilyAwake(activeAction)) return NORMAL_REFRESH_MS;
     return (activeAction == 2) ? NIGHT_DISPLAY_OFF_REFRESH_MS : NIGHT_DIM_REFRESH_MS;
 }
 

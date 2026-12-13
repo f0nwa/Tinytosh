@@ -66,13 +66,35 @@ jobs:
           cat version.json manifest.json manifest-ru.json
           ls -lh Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin
 
+      - name: Run C++ host tests
+        run: |
+          set -euo pipefail
+          ARDUINOJSON_INC="$(find TinytoshESP32/.pio/libdeps -path '*/ArduinoJson/src' -type d -print -quit)"
+          c++ -std=c++17 -Wall -Wextra tests/display_i18n_test.cpp -o /tmp/display_i18n_test && /tmp/display_i18n_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/location_response_test.cpp -o /tmp/location_response_test && /tmp/location_response_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/moon_response_test.cpp -o /tmp/moon_response_test && /tmp/moon_response_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/ota_transfer_test.cpp -o /tmp/ota_transfer_test && /tmp/ota_transfer_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/interval_limits_test.cpp -o /tmp/interval_limits_test && /tmp/interval_limits_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/daylight_request_test.cpp -o /tmp/daylight_request_test && /tmp/daylight_request_test
+          c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 tests/radar_geometry_test.cpp -o /tmp/radar_geometry_test && /tmp/radar_geometry_test
+
+      - name: Stage static site artifact
+        run: |
+          set -euo pipefail
+          rm -rf _site
+          mkdir -p _site
+          cp index.html index.ru.html style.css script.js i18n.js manifest.json manifest-ru.json version.json Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin _site/
+          cp -r img _site/
+          touch _site/.nojekyll
+          ls -lh _site/
+
       - name: Setup Pages
         uses: actions/configure-pages@v4
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '.'
+          path: '_site'
 
       - name: Deploy to GitHub Pages
         id: deployment

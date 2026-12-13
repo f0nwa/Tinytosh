@@ -53,21 +53,89 @@ const WINDOW_MIN_HEIGHT: f64 = 450.0;
 
 // Structs
 
+struct QueuedCommand {
+    connection_id: u64,
+    port_name: String,
+    payload: String,
+}
+
 struct AppState {
     stats: Mutex<String>,
     port: Mutex<Option<Box<dyn SerialPort>>>,
     active_port_name: Mutex<String>,
+    active_device_id: Mutex<String>,
+    connection_id: Mutex<u64>,
     manual_disconnect: Mutex<bool>,
     status_msg: Mutex<String>, 
     discovered_wifi: Mutex<HashMap<String, String>>,
     target_wifi_ip: Mutex<String>,
-    command_queue: Mutex<Vec<String>>,
-    serial_buffer: Mutex<String>,
+    command_queue: Mutex<Vec<QueuedCommand>>,
+    serial_buffer: Mutex<Vec<u8>>,
     latest_config: Mutex<String>,
     user_selected_port: Mutex<String>, 
     media_info: Mutex<MediaStats>,
     device_logs: Mutex<Vec<String>>,
     log_reading_enabled: Mutex<bool>,
+}
+
+fn drain_serial_lines(buf: &mut Vec<u8>) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Some(newline_offset) = buf.iter().position(|&b| b == b'\n') {
+        let raw_line: Vec<u8> = buf.drain(..=newline_offset).collect();
+        let line = String::from_utf8_lossy(&raw_line).trim().to_string();
+        lines.push(line);
+    }
+    if buf.len() > MAX_SERIAL_BUFFER_SIZE {
+        buf.clear();
+    }
+    lines
+}
+
+fn extract_device_id_from_json(json_str: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(json_str).ok()?;
+    let id = val.get("config")?.get("network")?.get("device_id")?.as_str()?;
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_lowercase())
+    }
+}
+
+fn should_auto_switch_to_usb(wifi_device_id: &str, usb_device_id: Option<&str>) -> bool {
+    let wifi_id = wifi_device_id.trim();
+    if wifi_id.is_empty() {
+        return false;
+    }
+    match usb_device_id {
+        Some(usb_id) => !usb_id.trim().is_empty() && usb_id.trim().eq_ignore_ascii_case(wifi_id),
+        None => false,
+    }
+}
+
+fn next_connection_id(state: &AppState) -> u64 {
+    let mut cid = state.connection_id.lock().unwrap();
+    *cid = cid.wrapping_add(1);
+    *cid
+}
+
+fn reset_connection_session(state: &AppState) -> u64 {
+    let next_id = next_connection_id(state);
+    state.command_queue.lock().unwrap().clear();
+    state.serial_buffer.lock().unwrap().clear();
+    state.latest_config.lock().unwrap().clear();
+    *state.active_device_id.lock().unwrap() = String::new();
+    next_id
+}
+
+fn take_commands_for_session(queue: &mut Vec<QueuedCommand>, conn_id: u64, active_port: &str) -> Vec<String> {
+    let mut matching = Vec::new();
+    for cmd in queue.drain(..) {
+        if cmd.connection_id == conn_id && cmd.port_name == active_port {
+            matching.push(cmd.payload);
+        }
+    }
+    matching
 }
 
 #[derive(serde::Serialize, Clone, Default)]
@@ -161,76 +229,152 @@ fn toggle_logging(state: tauri::State<AppState>, enable: bool) {
 }
 
 #[tauri::command]
-async fn toggle_connection(state: tauri::State<'_, AppState>, port_name: String) -> Result<String, String> {
-    let mut manual_guard = state.manual_disconnect.lock().unwrap();
-    let mut user_port_guard = state.user_selected_port.lock().unwrap();
+async fn toggle_connection(app: tauri::AppHandle, port_name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut manual_guard = state.manual_disconnect.lock().unwrap();
+        let mut user_port_guard = state.user_selected_port.lock().unwrap();
 
-    if port_name.is_empty() {
-        *manual_guard = true;
-        *user_port_guard = String::new();
-        *state.active_port_name.lock().unwrap() = String::new();
-        *state.target_wifi_ip.lock().unwrap() = String::new();
-        if let Ok(mut port_lock) = state.port.lock() { *port_lock = None; }
-        *state.status_msg.lock().unwrap() = "⏸️ Disconnected".to_string();
-        Ok("Disconnected".to_string())
-    } else {
-        *manual_guard = false;
-        *user_port_guard = port_name;
-        Ok("Connecting...".to_string())
-    }
+        if port_name.is_empty() {
+            *manual_guard = true;
+            *user_port_guard = String::new();
+            *state.active_port_name.lock().unwrap() = String::new();
+            *state.target_wifi_ip.lock().unwrap() = String::new();
+            if let Ok(mut port_lock) = state.port.lock() { *port_lock = None; }
+            reset_connection_session(&state);
+            *state.status_msg.lock().unwrap() = "⏸️ Disconnected".to_string();
+            Ok("Disconnected".to_string())
+        } else {
+            *manual_guard = false;
+            next_connection_id(&state);
+            state.command_queue.lock().unwrap().clear();
+            *state.status_msg.lock().unwrap() = format!("⚪ Connecting to {}...", port_name);
+            *user_port_guard = port_name;
+            Ok("Connecting...".to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn fetch_device_data(state: tauri::State<'_, AppState>) -> Result<String, String> {
-    let active = state.active_port_name.lock().unwrap().clone();
-    
-    if active.starts_with("WiFi:") {
-        let ip = state.target_wifi_ip.lock().unwrap().clone();
-        if ip.is_empty() { return Err("No IP".into()); }
-        let url = format!("http://{}/update", ip);
+async fn fetch_device_data(app: tauri::AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let active = state.active_port_name.lock().unwrap().clone();
+        let conn_id = *state.connection_id.lock().unwrap();
         
-        let agent = ureq::builder().timeout(Duration::from_secs(FETCH_CONFIG_TIMEOUT_SEC)).build();
-        match agent.get(&url).call() {
-            Ok(response) => response.into_string().map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string())
+        if active.starts_with("WiFi:") {
+            let ip = state.target_wifi_ip.lock().unwrap().clone();
+            if ip.is_empty() { return Err("No IP".into()); }
+            let url = format!("http://{}/update", ip);
+            
+            let agent = ureq::builder().timeout(Duration::from_secs(FETCH_CONFIG_TIMEOUT_SEC)).build();
+            match agent.get(&url).call() {
+                Ok(response) => {
+                    let body = response.into_string().map_err(|e| e.to_string())?;
+                    if *state.connection_id.lock().unwrap() != conn_id {
+                        return Err("Connection changed".into());
+                    }
+                    if let Some(dev_id) = extract_device_id_from_json(&body) {
+                        *state.active_device_id.lock().unwrap() = dev_id;
+                    }
+                    Ok(body)
+                }
+                Err(e) => Err(e.to_string())
+            }
+        } else if active.starts_with("Serial:") {
+            state.latest_config.lock().unwrap().clear();
+            state.command_queue.lock().unwrap().push(QueuedCommand {
+                connection_id: conn_id,
+                port_name: active.clone(),
+                payload: "GET_UPDATE\n".to_string(),
+            });
+            
+            for _ in 0..FETCH_CONFIG_MAX_RETRIES {
+                if *state.connection_id.lock().unwrap() != conn_id {
+                    return Err("Connection changed".into());
+                }
+                let cfg = state.latest_config.lock().unwrap().clone();
+                if !cfg.is_empty() { return Ok(cfg); }
+                thread::sleep(Duration::from_millis(FETCH_CONFIG_RETRY_DELAY_MS));
+            }
+            state.command_queue.lock().unwrap().retain(|cmd| {
+                !(cmd.connection_id == conn_id && cmd.port_name == active && cmd.payload == "GET_UPDATE\n")
+            });
+            Err("Serial timeout".into())
+        } else {
+            Err("Not connected".into())
         }
-    } else if active.starts_with("Serial:") {
-        state.latest_config.lock().unwrap().clear();
-        state.command_queue.lock().unwrap().push("GET_UPDATE\n".to_string());
-        
-        for _ in 0..FETCH_CONFIG_MAX_RETRIES {
-            let cfg = state.latest_config.lock().unwrap().clone();
-            if !cfg.is_empty() { return Ok(cfg); }
-            thread::sleep(Duration::from_millis(FETCH_CONFIG_RETRY_DELAY_MS));
-        }
-        Err("Serial timeout".into())
-    } else {
-        Err("Not connected".into())
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn save_device_settings(state: tauri::State<'_, AppState>, json_payload: String) -> Result<String, String> {
-    let active = state.active_port_name.lock().unwrap().clone();
-    
-    if active.starts_with("WiFi:") {
-        let ip = state.target_wifi_ip.lock().unwrap().clone();
-        if ip.is_empty() { return Err("No IP".into()); }
-        
-        let url = format!("http://{}/save", ip); 
-        
-        let agent = ureq::builder().timeout(Duration::from_secs(SAVE_CONFIG_TIMEOUT_SEC)).build();
-        
-        match agent.post(&url).set("Content-Type", "application/json").send_string(&json_payload) {
-            Ok(_) => Ok("Success".into()),
-            Err(e) => Err(e.to_string())
+async fn save_device_settings(
+    app: tauri::AppHandle,
+    json_payload: String,
+    expected_device_id: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn_id = *state.connection_id.lock().unwrap();
+        let active = state.active_port_name.lock().unwrap().clone();
+        let current = state.active_device_id.lock().unwrap().clone();
+
+        if let Some(expected_raw) = expected_device_id {
+            let expected = expected_raw.trim().to_lowercase();
+            if !expected.is_empty() && (current.is_empty() || current != expected) {
+                return Err(format!("Connected device changed ({} -> {})", expected, current));
+            }
         }
-    } else if active.starts_with("Serial:") {
-        state.command_queue.lock().unwrap().push(format!("SAVE_CFG:{}\n", json_payload));
-        Ok("Sent via Serial".into())
-    } else {
-        Err("Not connected".into())
-    }
+        if *state.connection_id.lock().unwrap() != conn_id {
+            return Err("Connection changed".into());
+        }
+        
+        if active.starts_with("WiFi:") {
+            let ip = state.target_wifi_ip.lock().unwrap().clone();
+            if ip.is_empty() { return Err("No IP".into()); }
+            
+            let agent = ureq::builder().timeout(Duration::from_secs(SAVE_CONFIG_TIMEOUT_SEC)).build();
+            let lang_only: Option<String> = serde_json::from_str::<serde_json::Value>(&json_payload)
+                .ok()
+                .and_then(|v| {
+                    let root = v.as_object()?;
+                    if root.len() != 1 { return None; }
+                    let gen = root.get("general")?.as_object()?;
+                    if gen.len() != 1 { return None; }
+                    gen.get("ui_lang")?.as_str().map(|s| s.to_string())
+                });
+
+            if let Some(lang) = lang_only {
+                let url = format!("http://{}/lang", ip);
+                let body = serde_json::json!({ "ui_lang": lang }).to_string();
+                match agent.post(&url).set("Content-Type", "application/json").send_string(&body) {
+                    Ok(_) => Ok("Success".into()),
+                    Err(e) => Err(e.to_string())
+                }
+            } else {
+                let url = format!("http://{}/save", ip);
+                match agent.post(&url).set("Content-Type", "application/json").send_string(&json_payload) {
+                    Ok(_) => Ok("Success".into()),
+                    Err(e) => Err(e.to_string())
+                }
+            }
+        } else if active.starts_with("Serial:") {
+            state.command_queue.lock().unwrap().push(QueuedCommand {
+                connection_id: conn_id,
+                port_name: active,
+                payload: format!("SAVE_CFG:{}\n", json_payload),
+            });
+            Ok("Sent via Serial".into())
+        } else {
+            Err("Not connected".into())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn find_usb_candidates() -> Vec<String> {
@@ -296,12 +440,14 @@ fn main() {
         stats: Mutex::new("{}".to_string()),
         port: Mutex::new(None),
         active_port_name: Mutex::new(String::new()),
+        active_device_id: Mutex::new(String::new()),
+        connection_id: Mutex::new(0),
         manual_disconnect: Mutex::new(false),
         status_msg: Mutex::new("Waiting for connection...".to_string()),
         discovered_wifi: Mutex::new(HashMap::new()),
         target_wifi_ip: Mutex::new(String::new()),
         command_queue: Mutex::new(Vec::new()),
-        serial_buffer: Mutex::new(String::new()),
+        serial_buffer: Mutex::new(Vec::new()),
         latest_config: Mutex::new(String::new()),
         user_selected_port: Mutex::new(String::new()),
         media_info: Mutex::new(MediaStats::default()),
@@ -537,14 +683,12 @@ fn main() {
                         ServiceEvent::ServiceResolved(info) => {
                             let name = info.get_fullname().to_lowercase();
                             if name.contains("tinytosh") {
-                                if let Some(ip) = info.get_addresses().iter().next() {
+                                if let Some(ip) = info.get_addresses().iter().find(|addr| addr.is_ipv4()) {
                                     let ip_str = ip.to_string();
                                     let display_name = name.replace("._http._tcp.local.", "");
                                     let mut wifi_map = state.discovered_wifi.lock().unwrap();
                                     wifi_map.retain(|_, n| *n != display_name);
-                                    wifi_map.insert(ip_str.clone(), display_name);
-                                    let mut target = state.target_wifi_ip.lock().unwrap();
-                                    if target.is_empty() { *target = ip_str; }
+                                    wifi_map.insert(ip_str, display_name);
                                 }
                             }
                         }
@@ -591,7 +735,7 @@ fn main() {
                 let mut test_ticks = 0;
                 let mut wifi_failures = 0;
 
-                let mut usb_probe: Option<(String, Box<dyn SerialPort>, i32)> = None;
+                let mut usb_probe: Option<(String, Box<dyn SerialPort>, i32, Vec<u8>)> = None;
                 let mut usb_probe_ticks = 0;
                 let mut usb_probe_failed: HashMap<String, Instant> = HashMap::new();
                 let mut usb_reconnect_requested: HashMap<String, Instant> = HashMap::new();
@@ -604,12 +748,22 @@ fn main() {
                     networks.refresh(); 
 
                     let cpu = sys.global_cpu_usage(); 
-                    let ram = sys.used_memory() as f64 / sys.total_memory() as f64 * 100.0;
+                    let ram = if sys.total_memory() > 0 {
+                        sys.used_memory() as f64 / sys.total_memory() as f64 * 100.0
+                    } else {
+                        0.0
+                    };
                     
                     let disk_usage = disks.list().iter()
                         .find(|d| d.mount_point().to_str() == Some("/")) 
                         .or_else(|| disks.list().iter().find(|d| d.mount_point().to_str() == Some("C:\\"))) 
-                        .map(|d| (d.total_space() - d.available_space()) * 100 / d.total_space())
+                        .map(|d| {
+                            if d.total_space() > 0 {
+                                (d.total_space().saturating_sub(d.available_space())) * 100 / d.total_space()
+                            } else {
+                                0
+                            }
+                        })
                         .unwrap_or(0);
 
                     let total_rx_bytes: u64 = networks.iter().map(|(_, n)| n.received()).sum();
@@ -636,6 +790,9 @@ fn main() {
                         if state.port.lock().unwrap().is_some() { *state.port.lock().unwrap() = None; }
                         *state.active_port_name.lock().unwrap() = String::new();
                         *state.target_wifi_ip.lock().unwrap() = String::new();
+                        if phase != AppPhase::Idle {
+                            reset_connection_session(&state);
+                        }
                         *state.status_msg.lock().unwrap() = "⏸️ Disconnected".to_string();
                         phase = AppPhase::Idle;
                         thread::sleep(Duration::from_millis(LOOP_INTERVAL_MS));
@@ -647,14 +804,16 @@ fn main() {
                     }
 
                     // 2. Catch manual user overrides
-                    let mut user_req = state.user_selected_port.lock().unwrap();
-                    let req_port = user_req.clone();
-                    *user_req = String::new();
+                    let req_port = {
+                        let mut user_req = state.user_selected_port.lock().unwrap();
+                        std::mem::take(&mut *user_req)
+                    };
 
                     if !req_port.is_empty() {
                         if state.port.lock().unwrap().is_some() { *state.port.lock().unwrap() = None; }
                         *state.active_port_name.lock().unwrap() = String::new();
                         *state.target_wifi_ip.lock().unwrap() = String::new();
+                        reset_connection_session(&state);
                         
                         usb_candidates.clear();
                         wifi_candidates.clear();
@@ -665,13 +824,14 @@ fn main() {
                         wifi_chosen_manually = req_port.starts_with("WiFi:");
 
                         if req_port.starts_with("WiFi:") {
-                            let ip = if let Some(start) = req_port.rfind('(') {
-                                if let Some(end) = req_port.rfind(')') {
-                                    req_port[start + 1..end].to_string()
-                                } else { String::new() }
-                            } else { String::new() };
+                            let ip = match (req_port.rfind('('), req_port.rfind(')')) {
+                                (Some(start), Some(end)) if start + 1 < end => req_port[start + 1..end].to_string(),
+                                _ => String::new(),
+                            };
                             if !ip.is_empty() { 
                                 phase = AppPhase::TestWifi(ip); 
+                            } else {
+                                phase = AppPhase::InitScan;
                             }
                         } else {
                             let port = req_port.replace("Serial: ", "");
@@ -689,6 +849,7 @@ fn main() {
                             *state.active_port_name.lock().unwrap() = String::new();
                             *state.target_wifi_ip.lock().unwrap() = String::new();
                             if state.port.lock().unwrap().is_some() { *state.port.lock().unwrap() = None; }
+                            reset_connection_session(&state);
 
                             usb_candidates = find_usb_candidates();
                             usb_probe = None;
@@ -716,7 +877,7 @@ fn main() {
                             if test_ticks == 0 {
                                 *state.status_msg.lock().unwrap() = format!("⚪ Connecting to USB ({})...", port_name);
                                 if let Ok(mut p) = serialport::new(port_name.clone(), SERIAL_BAUD_RATE).timeout(Duration::from_millis(SERIAL_TIMEOUT_MS)).open() {
-                                    let _ = p.write(b"GET_UPDATE\n");
+                                    let _ = p.write_all(b"GET_UPDATE\n");
                                     *state.port.lock().unwrap() = Some(p);
                                     state.serial_buffer.lock().unwrap().clear();
                                     state.latest_config.lock().unwrap().clear();
@@ -727,30 +888,37 @@ fn main() {
 
                             test_ticks += 1;
                             let mut handshake_success = false;
+                            let mut handshake_device_id: Option<String> = None;
 
                             if let Some(port) = state.port.lock().unwrap().as_mut() {
                                 let mut temp_buf: Vec<u8> = vec![0; SERIAL_READ_BUFFER_SIZE];
                                 while let Ok(bytes_read) = port.read(&mut temp_buf) {
                                     if bytes_read == 0 { break; }
-                                    let incoming = String::from_utf8_lossy(&temp_buf[..bytes_read]);
-                                    state.serial_buffer.lock().unwrap().push_str(&incoming);
+                                    state.serial_buffer.lock().unwrap().extend_from_slice(&temp_buf[..bytes_read]);
                                 }
                                 let log_enabled = *state.log_reading_enabled.lock().unwrap();
-                                let mut buf = state.serial_buffer.lock().unwrap();
-                                while let Some(newline_offset) = buf.find('\n') {
-                                    let line = buf[..newline_offset].trim().to_string();
+                                let lines = {
+                                    let mut buf = state.serial_buffer.lock().unwrap();
+                                    drain_serial_lines(&mut buf)
+                                };
+                                for line in lines {
                                     if line.starts_with("SYS_UPDATE:") {
-                                        *state.latest_config.lock().unwrap() = line[11..].to_string();
-                                        handshake_success = true; 
+                                        let json_part = &line[11..];
+                                        *state.latest_config.lock().unwrap() = json_part.to_string();
+                                        handshake_device_id = extract_device_id_from_json(json_part);
+                                        handshake_success = true;
                                     } else if !line.is_empty() && log_enabled {
-                                        state.device_logs.lock().unwrap().push(line);
+                                        let mut logs = state.device_logs.lock().unwrap();
+                                        if logs.len() >= 500 { logs.drain(0..100); }
+                                        logs.push(line);
                                     }
-                                    *buf = buf[newline_offset + 1..].to_string();
                                 }
-                                if buf.len() > MAX_SERIAL_BUFFER_SIZE { buf.clear(); }
                             }
 
                             if handshake_success {
+                                next_connection_id(&state);
+                                state.command_queue.lock().unwrap().clear();
+                                *state.active_device_id.lock().unwrap() = handshake_device_id.unwrap_or_default();
                                 *state.status_msg.lock().unwrap() = "🔌 Connected via USB".to_string();
                                 *state.active_port_name.lock().unwrap() = format!("Serial: {}", port_name); 
                                 test_ticks = 0; // Reset tick counter for pushing payload
@@ -789,6 +957,11 @@ fn main() {
                                 Ok(_) => {
                                     let wifi_map = state.discovered_wifi.lock().unwrap();
                                     let pretty_name = wifi_map.get(ip).unwrap_or(ip).clone();
+                                    let known_id = if pretty_name != *ip { pretty_name.to_lowercase() } else { String::new() };
+                                    drop(wifi_map);
+                                    next_connection_id(&state);
+                                    state.command_queue.lock().unwrap().clear();
+                                    *state.active_device_id.lock().unwrap() = known_id;
                                     *state.active_port_name.lock().unwrap() = format!("WiFi: {} ({})", pretty_name, ip);
                                     *state.target_wifi_ip.lock().unwrap() = ip.clone();
                                     *state.status_msg.lock().unwrap() = "📶 Connected via WiFi".to_string();
@@ -819,21 +992,32 @@ fn main() {
 
                         AppPhase::ConnectedUsb => {
                             let mut connection_lost = false;
+                            let current_conn_id = *state.connection_id.lock().unwrap();
+                            let current_active_port = state.active_port_name.lock().unwrap().clone();
                             let mut port_guard = state.port.lock().unwrap();
                             
                             if let Some(port) = port_guard.as_mut() {
                                 
-                                // 1. Always process and send manual queue commands immediately 
-                                let mut cmds = state.command_queue.lock().unwrap();
-                                let has_cmds = !cmds.is_empty();
-                                for cmd in cmds.iter() {
-                                    for chunk in cmd.as_bytes().chunks(SERIAL_CHUNK_SIZE) { let _ = port.write(chunk); thread::sleep(Duration::from_millis(SERIAL_CHUNK_DELAY_MS)); }
+                                // 1. Always process and send manual queue commands bound to this session
+                                let pending_cmds = {
+                                    let mut cmds = state.command_queue.lock().unwrap();
+                                    take_commands_for_session(&mut cmds, current_conn_id, &current_active_port)
+                                };
+                                let has_cmds = !pending_cmds.is_empty();
+                                for cmd in pending_cmds.iter() {
+                                    for chunk in cmd.as_bytes().chunks(SERIAL_CHUNK_SIZE) {
+                                        if port.write_all(chunk).is_err() {
+                                            connection_lost = true;
+                                            break;
+                                        }
+                                        thread::sleep(Duration::from_millis(SERIAL_CHUNK_DELAY_MS));
+                                    }
+                                    if connection_lost { break; }
                                 }
-                                cmds.clear();
-                                if has_cmds { thread::sleep(Duration::from_millis(SERIAL_CMD_DELAY_MS)); }
+                                if has_cmds && !connection_lost { thread::sleep(Duration::from_millis(SERIAL_CMD_DELAY_MS)); }
 
                                 // 2. Continuous data push
-                                if port.write(format!("{}\n", payload).as_bytes()).is_err() {
+                                if !connection_lost && port.write_all(format!("{}\n", payload).as_bytes()).is_err() {
                                     connection_lost = true;
                                 }
 
@@ -842,21 +1026,26 @@ fn main() {
                                     let mut temp_buf: Vec<u8> = vec![0; SERIAL_READ_BUFFER_SIZE];
                                     while let Ok(bytes_read) = port.read(&mut temp_buf) {
                                         if bytes_read == 0 { break; }
-                                        let incoming = String::from_utf8_lossy(&temp_buf[..bytes_read]);
-                                        state.serial_buffer.lock().unwrap().push_str(&incoming);
+                                        state.serial_buffer.lock().unwrap().extend_from_slice(&temp_buf[..bytes_read]);
                                     }
                                     let log_enabled = *state.log_reading_enabled.lock().unwrap();
-                                    let mut buf = state.serial_buffer.lock().unwrap();
-                                    while let Some(newline_offset) = buf.find('\n') {
-                                        let line = buf[..newline_offset].trim().to_string();
+                                    let lines = {
+                                        let mut buf = state.serial_buffer.lock().unwrap();
+                                        drain_serial_lines(&mut buf)
+                                    };
+                                    for line in lines {
                                         if line.starts_with("SYS_UPDATE:") {
-                                            *state.latest_config.lock().unwrap() = line[11..].to_string();
+                                            let json_part = &line[11..];
+                                            *state.latest_config.lock().unwrap() = json_part.to_string();
+                                            if let Some(dev_id) = extract_device_id_from_json(json_part) {
+                                                *state.active_device_id.lock().unwrap() = dev_id;
+                                            }
                                         } else if !line.is_empty() && log_enabled {
-                                            state.device_logs.lock().unwrap().push(line);
+                                            let mut logs = state.device_logs.lock().unwrap();
+                                            if logs.len() >= 500 { logs.drain(0..100); }
+                                            logs.push(line);
                                         }
-                                        *buf = buf[newline_offset + 1..].to_string();
                                     }
-                                    if buf.len() > MAX_SERIAL_BUFFER_SIZE { buf.clear(); }
                                 }
 
                             } else {
@@ -866,6 +1055,7 @@ fn main() {
                             if connection_lost {
                                 *port_guard = None;
                                 *state.active_port_name.lock().unwrap() = String::new();
+                                reset_connection_session(&state);
                                 phase = AppPhase::InitScan; 
                             }
                         }
@@ -886,6 +1076,7 @@ fn main() {
                                             *state.status_msg.lock().unwrap() = "⏳ Connection lost, scanning...".to_string();
                                             *state.target_wifi_ip.lock().unwrap() = String::new();
                                             *state.active_port_name.lock().unwrap() = String::new();
+                                            reset_connection_session(&state);
                                             phase = AppPhase::InitScan; 
                                         } else {
                                             *state.status_msg.lock().unwrap() = format!("⏳ Reconnecting ({} / {})...", wifi_failures, MAX_WIFI_FAILURES);
@@ -898,36 +1089,42 @@ fn main() {
                             }
 
                             if phase == AppPhase::ConnectedWifi && !wifi_chosen_manually {
-                                let mut switched_port: Option<(String, Box<dyn SerialPort>)> = None;
+                                let mut switched_port: Option<(String, Box<dyn SerialPort>, String, String)> = None;
 
-                                if let Some((port_name, mut port, ticks)) = usb_probe.take() {
-                                    let mut handshake_success = false;
+                                if let Some((port_name, mut port, ticks, mut probe_buf)) = usb_probe.take() {
+                                    let mut probe_payload: Option<String> = None;
                                     let mut temp_buf: Vec<u8> = vec![0; SERIAL_READ_BUFFER_SIZE];
                                     while let Ok(bytes_read) = port.read(&mut temp_buf) {
                                         if bytes_read == 0 { break; }
-                                        state.serial_buffer.lock().unwrap().push_str(&String::from_utf8_lossy(&temp_buf[..bytes_read]));
+                                        probe_buf.extend_from_slice(&temp_buf[..bytes_read]);
                                     }
-                                    let mut buf = state.serial_buffer.lock().unwrap();
-                                    while let Some(newline_offset) = buf.find('\n') {
-                                        let line = buf[..newline_offset].trim().to_string();
+                                    for line in drain_serial_lines(&mut probe_buf) {
                                         if line.starts_with("SYS_UPDATE:") {
-                                            *state.latest_config.lock().unwrap() = line[11..].to_string();
-                                            handshake_success = true;
+                                            probe_payload = Some(line[11..].to_string());
                                         }
-                                        *buf = buf[newline_offset + 1..].to_string();
                                     }
-                                    if buf.len() > MAX_SERIAL_BUFFER_SIZE { buf.clear(); }
-                                    drop(buf);
 
-                                    if handshake_success {
-                                        switched_port = Some((port_name, port));
+                                    if let Some(json_payload) = probe_payload {
+                                        let probe_device_id = extract_device_id_from_json(&json_payload);
+                                        let wifi_device_id = state.active_device_id.lock().unwrap().clone();
+                                        if should_auto_switch_to_usb(&wifi_device_id, probe_device_id.as_deref()) {
+                                            switched_port = Some((
+                                                port_name,
+                                                port,
+                                                json_payload,
+                                                probe_device_id.unwrap_or(wifi_device_id),
+                                            ));
+                                        } else {
+                                            drop(port);
+                                            usb_probe_failed.insert(port_name, Instant::now());
+                                        }
                                     } else if ticks + 1 >= USB_PROBE_TIMEOUT_TICKS {
                                         drop(port);
                                         if !request_usb_reconnect(&port_name, &state, &agent, &mut usb_reconnect_requested) {
                                             usb_probe_failed.insert(port_name, Instant::now());
                                         }
                                     } else {
-                                        usb_probe = Some((port_name, port, ticks + 1));
+                                        usb_probe = Some((port_name, port, ticks + 1, probe_buf));
                                     }
                                 } else {
                                     usb_probe_ticks += 1;
@@ -938,9 +1135,8 @@ fn main() {
                                         if let Some(port_name) = candidate {
                                             match serialport::new(port_name.clone(), SERIAL_BAUD_RATE).timeout(Duration::from_millis(SERIAL_TIMEOUT_MS)).open() {
                                                 Ok(mut port) => {
-                                                    let _ = port.write(b"GET_UPDATE\n");
-                                                    state.serial_buffer.lock().unwrap().clear();
-                                                    usb_probe = Some((port_name, port, 0));
+                                                    let _ = port.write_all(b"GET_UPDATE\n");
+                                                    usb_probe = Some((port_name, port, 0, Vec::new()));
                                                 }
                                                 Err(_) => { usb_probe_failed.insert(port_name, Instant::now()); }
                                             }
@@ -948,7 +1144,12 @@ fn main() {
                                     }
                                 }
 
-                                if let Some((port_name, port)) = switched_port {
+                                if let Some((port_name, port, json_payload, dev_id)) = switched_port {
+                                    next_connection_id(&state);
+                                    state.command_queue.lock().unwrap().clear();
+                                    state.serial_buffer.lock().unwrap().clear();
+                                    *state.latest_config.lock().unwrap() = json_payload;
+                                    *state.active_device_id.lock().unwrap() = dev_id;
                                     *state.port.lock().unwrap() = Some(port);
                                     *state.target_wifi_ip.lock().unwrap() = String::new();
                                     *state.active_port_name.lock().unwrap() = format!("Serial: {}", port_name);
@@ -974,4 +1175,68 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_drain_serial_lines_preserves_split_utf8() {
+        let frame = "SYS_UPDATE:{\"config\":{\"general\":{\"city\":\"Москва\"}}}\n";
+        let bytes = frame.as_bytes();
+        // Split at every possible byte boundary, including inside multi-byte Cyrillic chars.
+        for split_at in 1..bytes.len() {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&bytes[..split_at]);
+            let first = drain_serial_lines(&mut buf);
+            assert!(first.is_empty());
+
+            buf.extend_from_slice(&bytes[split_at..]);
+            let second = drain_serial_lines(&mut buf);
+            assert_eq!(second.len(), 1);
+            assert_eq!(second[0], frame.trim());
+            assert!(buf.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_take_commands_filters_by_session_and_port() {
+        let mut queue = vec![
+            QueuedCommand {
+                connection_id: 1,
+                port_name: "Serial: /dev/cu.usbmodemA".to_string(),
+                payload: "SAVE_CFG:{\"a\":1}\n".to_string(),
+            },
+            QueuedCommand {
+                connection_id: 2,
+                port_name: "Serial: /dev/cu.usbmodemB".to_string(),
+                payload: "SAVE_CFG:{\"b\":2}\n".to_string(),
+            },
+            QueuedCommand {
+                connection_id: 2,
+                port_name: "Serial: /dev/cu.usbmodemA".to_string(),
+                payload: "GET_UPDATE\n".to_string(),
+            },
+        ];
+
+        let taken = take_commands_for_session(&mut queue, 2, "Serial: /dev/cu.usbmodemB");
+        assert_eq!(taken, vec!["SAVE_CFG:{\"b\":2}\n".to_string()]);
+        assert!(queue.is_empty());
+    }
+
+    #[test]
+    fn test_should_auto_switch_to_usb_matches_device_id() {
+        assert!(should_auto_switch_to_usb("tinytosh-a590", Some("Tinytosh-A590")));
+        assert!(!should_auto_switch_to_usb("tinytosh-a590", Some("tinytosh-b123")));
+        assert!(!should_auto_switch_to_usb("tinytosh-a590", None));
+        assert!(!should_auto_switch_to_usb("", Some("tinytosh-a590")));
+    }
+
+    #[test]
+    fn test_extract_device_id_from_json() {
+        let json = r#"{"config":{"network":{"device_id":"Tinytosh-A590"}}}"#;
+        assert_eq!(extract_device_id_from_json(json), Some("tinytosh-a590".to_string()));
+        assert_eq!(extract_device_id_from_json(r#"{"config":{}}"#), None);
+    }
 }

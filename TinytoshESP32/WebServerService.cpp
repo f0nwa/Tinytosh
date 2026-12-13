@@ -1,21 +1,150 @@
 #include "WebServerService.h"
 
+#include <algorithm>
 #include <ArduinoJson.h>
 #include <ESPmDNS.h>
+#include <esp_ota_ops.h>
 #include <HTTPClient.h>
 #include <Update.h>
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
 
 #include "ConfigManager.h"
+#include "DataSyncService.h"
 #include "DisplayI18n.h"
 #include "DisplayService.h"
+#include "HardwareService.h"
 #include "IssService.h"
 #include "JsonSerializer.h"
+#include "OtaVersion.h"
 #include "PcMonitorService.h"
 #include "TimeService.h"
 #include "WeatherService.h"
+#if defined(__has_include) && __has_include("WebAssetsGz.h")
+#define TINYTOSH_HAS_GZIP_ASSETS 1
+#include "WebAssetsGz.h"
+#else
+#define TINYTOSH_HAS_GZIP_ASSETS 0
+#include "WebStyle.h"
 #include "WebI18n.h"
+#define WEB_STYLE_CSS_VER TINYTOSH_FW_VERSION
+#define WEB_I18N_JS_VER TINYTOSH_FW_VERSION
+#endif
 #include "zones.h"
+
+namespace {
+constexpr char otaVersionUrl[] = "https://f0nwa.github.io/Tinytosh/version.json";
+constexpr char otaEnglishUrl[] = "https://f0nwa.github.io/Tinytosh/app-en.bin";
+constexpr char otaRussianUrl[] = "https://f0nwa.github.io/Tinytosh/app-ru.bin";
+constexpr unsigned long otaTransferTimeoutMs = 180000;
+
+bool isAllowedOrigin(WebServer& server) {
+  String origin = server.header("Origin");
+  if (origin.length() == 0) return true;  // Non-browser clients (PC Bridge, curl)
+  String host = server.header("Host");
+  if (host.length() == 0) return false;
+  int schemeEnd = origin.indexOf("://");
+  String originHost = (schemeEnd >= 0) ? origin.substring(schemeEnd + 3) : origin;
+  int slashIdx = originHost.indexOf('/');
+  if (slashIdx >= 0) originHost = originHost.substring(0, slashIdx);
+  return originHost.equalsIgnoreCase(host);
+}
+
+bool isSystemClockSynced() {
+  struct tm now;
+  return TimeService::tryGetLocalTime(now);
+}
+
+String escapeHtml(const String& input) {
+  String out;
+  out.reserve(input.length() + 8);
+  for (size_t i = 0; i < input.length(); i++) {
+    char c = input[i];
+    switch (c) {
+      case '&': out += F("&amp;"); break;
+      case '<': out += F("&lt;"); break;
+      case '>': out += F("&gt;"); break;
+      case '"': out += F("&quot;"); break;
+      case '\'': out += F("&#39;"); break;
+      default: out += c; break;
+    }
+  }
+  return out;
+}
+
+size_t otaPartitionCapacity() {
+  const esp_partition_t* partition = esp_ota_get_next_update_partition(nullptr);
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  return partition && running && partition->address != running->address ? partition->size : 0;
+}
+
+bool beginOtaHttp(HTTPClient& http, WiFiClientSecure& client, const String& url, uint16_t timeoutMs) {
+  client.useBuiltinCACertBundle();
+  client.setHandshakeTimeout(15);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setRedirectLimit(3);
+  http.setUserAgent("Tinytosh-OTA");
+  http.setConnectTimeout(10000);
+  http.setTimeout(timeoutMs);
+  if (!http.begin(client, url)) return false;
+  http.setAcceptEncoding("identity");
+  const char* headers[] = {"Content-Encoding", "Transfer-Encoding"};
+  http.collectHeaders(headers, 2);
+  return true;
+}
+
+String otaHttpError(int code, WiFiClientSecure& client) {
+  String message = "HTTP " + String(code);
+  if (code < 0) {
+    message += " (" + HTTPClient::errorToString(code) + ")";
+    char detail[128] = {};
+    if (client.lastError(detail, sizeof(detail)) != 0 && detail[0] != '\0') {
+      message += ": ";
+      message += detail;
+    }
+  }
+  return message;
+}
+
+template <typename Consume>
+const char* readOtaBody(HTTPClient& http, size_t length, unsigned long idleTimeoutMs, Consume consume) {
+  if ((http.hasHeader("Content-Encoding") && !http.header("Content-Encoding").equalsIgnoreCase("identity")) ||
+      (http.hasHeader("Transfer-Encoding") && !http.header("Transfer-Encoding").equalsIgnoreCase("identity"))) {
+    return "Unsupported response encoding";
+  }
+  NetworkClient* stream = http.getStreamPtr();
+  if (!stream) return "No response body";
+
+  uint8_t buffer[1436];
+  const unsigned long start = millis();
+  unsigned long lastData = start;
+  size_t received = 0;
+  while (received < length) {
+    const unsigned long now = millis();
+    if (now - lastData >= idleTimeoutMs || now - start >= otaTransferTimeoutMs) {
+      return "Timed out receiving response";
+    }
+    const int available = stream->available();
+    if (available <= 0) {
+      if (!http.connected()) return "Incomplete response";
+      delay(2);
+      continue;
+    }
+    const size_t count = std::min(std::min(static_cast<size_t>(available), sizeof(buffer)), length - received);
+    const int bytes = stream->read(buffer, count);
+    if (bytes <= 0) {
+      delay(2);
+      continue;
+    }
+    if (!consume(buffer, received, static_cast<size_t>(bytes))) return Update.errorString();
+    received += bytes;
+    lastData = millis();
+    yield();
+  }
+  return nullptr;
+}
+}
 
 WebServerService::WebServerService(int port, ConfigSaveCallback callback) : 
   server(port), saveCallback(callback) {}
@@ -26,6 +155,7 @@ void WebServerService::setAppState(AppState* appState) {
 
 void WebServerService::begin() {
   server.on("/", HTTP_GET, [this](){ this->handleRoot(); }); 
+  server.on("/style.css", HTTP_GET, [this](){ this->handleStyleCss(); });
   server.on("/i18n.js", HTTP_GET, [this](){ this->handleI18nScript(); });
   server.on("/lang", HTTP_POST, [this](){ this->handleLang(); });
   server.on("/ota/check", HTTP_GET, [this](){ this->handleOtaCheck(); });
@@ -38,6 +168,8 @@ void WebServerService::begin() {
   server.on("/pc-stats", HTTP_POST, [this](){ this->handlePcStats(); });
   server.on("/usb-reconnect", HTTP_POST, [this](){ this->handleUsbReconnect(); });
   
+  const char* requestHeaders[] = {"Content-Type", "Origin", "Host"};
+  server.collectHeaders(requestHeaders, 3);
   server.begin();
   Serial.println("WebServerService: HTTP Server started."); 
   
@@ -50,7 +182,16 @@ void WebServerService::begin() {
 }
 
 void WebServerService::handleClient() {
-    server.handleClient();
+  server.handleClient();
+  // Parse failures can bypass the completion handler, including after a file's final bytes.
+  if (otaUpload.receiving() || otaUpload.ready()) {
+    if (Update.isRunning()) Update.abort();
+    extern DataSyncService dataSyncService;
+    dataSyncService.setOtaActive(false);
+  }
+  otaUpload = {};
+  otaUploadError = nullptr;
+  otaErrorSent = false;
 }
 
 void WebServerService::handleRoot() {
@@ -59,11 +200,11 @@ void WebServerService::handleRoot() {
 
   String chunk;
   chunk.reserve(4096);
-  auto add = [&](const String& str) {
-    chunk += str;
+  auto add = [&](const auto& text) {
+    chunk.concat(text);
     if (chunk.length() > 2048) {
       server.sendContent(chunk);
-      chunk = "";
+      chunk.remove(0);
     }
   };
 
@@ -86,68 +227,8 @@ void WebServerService::handleRoot() {
 
   add("<html><head><title>Tinytosh | Web Panel</title>");
   add("<meta name='viewport' content='width=device-width, initial-scale=1'><meta charset='UTF-8'>");
-  add("<style>");
-  add(":root { --base-bg: #000000; --base-surface: #111111; --base-primary: #ffffff; --base-text: #ffffff; ");
-  add("--text-main: var(--base-text); --text-muted: color-mix(in srgb, var(--base-text) 55%, var(--base-bg) 45%); --text-faint: color-mix(in srgb, var(--base-text) 25%, var(--base-bg) 75%); --text-on-primary: var(--base-bg); ");
-  add("--surface-main: var(--base-surface); --surface-hover: color-mix(in srgb, var(--base-surface) 92%, var(--base-text) 8%); --surface-active: color-mix(in srgb, var(--base-surface) 85%, var(--base-text) 15%); ");
-  add("--border-subtle: color-mix(in srgb, var(--base-surface) 80%, var(--base-text) 20%); --border-strong: color-mix(in srgb, var(--base-primary) 60%, transparent); ");
-  add("--primary-main: var(--base-primary); --primary-hover: color-mix(in srgb, var(--base-primary) 80%, var(--base-text) 20%); --primary-glow: color-mix(in srgb, var(--base-primary) 15%, transparent); --shadow-base: color-mix(in srgb, var(--base-bg) 90%, black 10%); ");
-  add("--font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; --font-tech: 'SF Mono', ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace; }");
-  
-  add("* { box-sizing: border-box; } html, body { margin: 0; padding: 0; }");
-  add("body { font-family: var(--font-sans); font-weight: 500; background-color: var(--base-bg); color: var(--text-main); padding: 20px; line-height: 1.6; }");
-  add(".container { max-width: 800px; margin: 0 auto; }");
-  add(".app-header { font-family: var(--font-tech); font-weight: 900; font-size: 2.8rem; color: var(--text-main); text-align: center; padding-bottom: 20px; letter-spacing: 2px; text-shadow: 0 0 20px var(--primary-glow); text-transform: uppercase; }");
-  
-  add(".mt-0 { margin-top: 0 !important; } .mt-25 { margin-top: 25px; } .mb-20 { margin-bottom: 20px; } .hidden { display: none !important; } hr { border: 0; border-top: 1px solid var(--border-subtle); margin: 20px 0; }");
-  add(".panel, .tile, .telemetry-tile, .identity-box, .no-data-tile, select, input, .checkbox-wrapper, button, fieldset, .anim-grid, .sortable-list, .log-container { border-radius: 6px; }");
-  
-  add(".panel { background: var(--surface-main); border: 1px solid var(--border-subtle); padding: 25px; margin-bottom: 24px; box-shadow: 0 10px 30px var(--shadow-base); }");
-  add(".header-panel { border: 1px solid var(--border-strong); box-shadow: 0 0 20px var(--primary-glow); }");
-  add(".panel-title { font-family: var(--font-tech); font-weight: 800; color: var(--text-main); font-size: 1.25rem; letter-spacing: -0.5px; text-transform: uppercase; margin-top: 0; margin-bottom: 15px; }");
-  
-  add(".tile, .telemetry-tile { background: linear-gradient(145deg, var(--surface-hover), var(--surface-main)); border: 1px solid var(--border-subtle); padding: 20px; text-align: center; box-shadow: 0 4px 15px var(--shadow-base); transition: all 0.2s ease; }");
-  add(".tile:hover { transform: translateY(-2px); border-color: var(--border-strong); box-shadow: 0 8px 25px var(--primary-glow); }");
-  add(".tile-icon { font-size: 2.2rem; margin-bottom: 10px; }");
-  add(".tile-label { font-size: 0.75rem; color: var(--text-muted); letter-spacing: 1px; text-transform: uppercase; margin-top: 5px; font-weight: 600; }");
-  add(".tile-value { font-family: var(--font-tech); font-weight: 800; font-size: 1.6rem; color: var(--primary-main); line-height: 1.2; text-shadow: 0 0 10px var(--primary-glow); } .date-val { font-size: 1.1rem; }");
-  
-  add("#time-display { font-family: var(--font-tech); font-weight: 900; font-size: 4.5rem; text-align: center; color: var(--text-main); letter-spacing: -2px; text-shadow: 0 0 20px var(--primary-glow); }");
-  add("#location-info { text-align: center; margin: 0; color: var(--text-muted); font-weight: 500; font-size: 1.1rem; }");
-  add("#greetings-text { display: none; text-align: center; color: var(--primary-main); font-weight: 600; margin-top: 5px; margin-bottom: 20px; }");
-  add(".identity-box { background: var(--surface-active); border: 1px solid var(--border-subtle); padding: 15px; margin-top: 20px; text-align: center; }");
-  add(".id-text { font-family: var(--font-tech); font-weight: 800; font-size: 1.2rem; color: var(--text-main); margin-bottom: 4px; } .ip-text { font-family: var(--font-tech); font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px; }");
-  add(".status-badge { font-size: 0.8rem; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; text-align: center; } #status-text { color: var(--text-muted); } #tinytosh-link-status { color: var(--primary-main); }");
-  add(".no-data-tile { background: var(--surface-active); border: 1px dashed var(--border-strong); padding: 30px; color: var(--primary-main); text-align: center; font-weight: 600; margin-top: 15px; grid-column: 1 / -1; }");
-  
-  add(".dashboard-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-top: 20px; } .dashboard-grid > div { min-width: 0; }");
-  add(".section-label { font-size: 0.8rem; color: var(--text-muted); margin-bottom: 5px; display: block; letter-spacing: 1px; text-transform: uppercase; font-weight: 700;} label { display: block; margin-top: 15px; font-weight: 600; color: var(--text-main); } .help-text { font-size: 0.85em; color: var(--text-muted); margin-top: 6px; }");
-  
-  add("select, input[type='text'], input[type='number'], input[type='time'], input[type='color'] { display: block; width: 100% !important; padding: 12px 15px; margin: 8px 0; background-color: var(--surface-active); color: var(--text-main); border: 1px solid var(--border-subtle); font-family: var(--font-tech); font-size: 14px; font-weight: 600; transition: all 0.2s; text-transform: uppercase; }");
-  add("select:focus, input:focus { border-color: var(--primary-main); outline: none; box-shadow: 0 0 0 3px var(--primary-glow); } input:disabled, select:disabled { opacity: 0.5; cursor: not-allowed; }");
-  add("select { appearance: none; -webkit-appearance: none; background-image: url('data:image/svg+xml;utf8,<svg fill=\"%23ffffff\" height=\"24\" viewBox=\"0 0 24 24\" width=\"24\" xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M7 10l5 5 5-5z\"/></svg>'); background-repeat: no-repeat; background-position: right 12px center; }");
-  add("input[type='color'] { padding: 0; cursor: pointer; height: 45px; border: 2px solid var(--border-subtle); } input[type='color']::-webkit-color-swatch-wrapper { padding: 0; } input[type='color']::-webkit-color-swatch { border: none; }");
-  
-  add("input[type='checkbox'], input[type='radio'] { accent-color: var(--primary-main); cursor: pointer; width: 18px; height: 18px; }");
-  add(".checkbox-wrapper { display: flex; align-items: center; margin-bottom: 20px; padding: 15px; background: var(--surface-hover); border: 1px solid var(--border-subtle); } .checkbox-wrapper label { margin-left: 12px; font-weight: 600; color: var(--text-main); font-size: 0.95rem; cursor: pointer; }");
-  add(".checkbox-label { display: flex; align-items: center; gap: 10px; margin-top: 12px; cursor: pointer; font-weight: 600; } .radio-group { display: flex; gap: 20px; margin-top: 10px; } .radio-label { display: flex; align-items: center; gap: 8px; cursor: pointer; margin-top: 0; font-weight: 500; }");
-  
-  add("button { background-color: var(--primary-main); color: var(--text-on-primary); padding: 16px; border: none; cursor: pointer; margin-top: 8px; width: 100%; font-family: var(--font-tech); font-size: 1.1rem; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; transition: all 0.2s ease; box-shadow: 0 4px 15px var(--primary-glow); }");
-  add("button:hover { background-color: var(--primary-hover); transform: translateY(-1px); box-shadow: 0 6px 20px var(--primary-glow); } button:active { transform: translateY(1px); } button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none; }");
-  add(".btn-secondary { background-color: var(--surface-active); color: var(--text-main); border: 1px solid var(--border-subtle); box-shadow: none; } .btn-secondary:hover { background-color: var(--primary-main); color: var(--text-on-primary); border-color: var(--primary-main); }");
-  
-  add("fieldset { border: 1px solid var(--border-strong); padding: 25px; margin-top: 20px; background: var(--surface-hover); } legend { font-family: var(--font-tech); color: var(--primary-main); font-weight: 800; padding: 0 12px; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 1px; }");
-  
-  add(".anim-label { margin-top: 20px; margin-bottom: 10px; font-weight: 700; display: block; } .anim-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 15px; margin-bottom: 15px; padding: 20px; background: var(--surface-hover); border: 1px solid var(--border-subtle); } .anim-item { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.95em; margin-top: 0; padding: 5px 0; font-weight: 500; }");
-  
-  add(".sortable-list { list-style: none; padding: 0; margin: 15px 0 0; border: 1px solid var(--border-subtle); background: var(--surface-main); overflow: hidden; } .sortable-item { background: var(--surface-active); border-bottom: 1px solid var(--border-subtle); padding: 15px 20px; display: flex; align-items: center; gap: 15px; cursor: grab; color: var(--text-main); font-weight: 600; transition: background 0.2s; } .sortable-item:active { cursor: grabbing; } .sortable-item:last-child { border-bottom: none; } .sortable-item.disabled { opacity: 0.4; background: var(--surface-main); }");
-  add(".order-ctrl { display: flex; flex-direction: column; margin-right: 15px; gap: 4px; } .move-btn { cursor: pointer; color: var(--text-muted); font-size: 0.7rem; padding: 4px 8px; border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--surface-main); transition: all 0.2s; } .move-btn:hover { color: var(--text-on-primary); background: var(--primary-main); border-color: var(--primary-main); } .sortable-item.disabled .order-ctrl { display: none; }");
-  add(".update-footer { text-align: center; font-size: 0.8rem; color: var(--text-muted); margin-top: 20px; font-family: var(--font-tech); }");
-
-  add(".multi-row { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 12px; } .multi-row .input-wrapper { flex: 1; min-width: 0; } .multi-row .input-wrapper select { margin: 0; } .btn-remove { width: 45px !important; height: 45px !important; margin: 0 !important; padding: 0 !important; flex-shrink: 0; font-size: 1.5rem !important; display: flex; align-items: center; justify-content: center; background-color: var(--surface-active); color: var(--text-muted); border: 1px solid var(--border-subtle); box-shadow: none; font-family: var(--font-sans); font-weight: 400; } .btn-remove:hover { background-color: var(--primary-main); color: var(--text-on-primary); border-color: var(--primary-main); }");
-  add(".header-bar { position: relative; display: flex; align-items: center; justify-content: center; } .lang-switch { position: absolute; right: 0; top: 6px; display: inline-flex; border: 1px solid var(--border-subtle); border-radius: 6px; overflow: hidden; background: var(--surface-main); } .lang-btn { width: auto !important; margin: 0 !important; padding: 6px 10px !important; font-size: 0.75rem !important; border: none !important; border-radius: 0 !important; background: transparent !important; color: var(--text-muted) !important; box-shadow: none !important; cursor: pointer; font-family: var(--font-tech); } .lang-btn.active { background: var(--primary-main) !important; color: var(--text-on-primary) !important; }");
-  add("@media (max-width: 400px) { .dashboard-grid { grid-template-columns: 1fr; } #time-display { font-size: 3.5rem; } .lang-switch { position: static; margin-bottom: 12px; } .header-bar { flex-direction: column; } }");
-  add("</style></head><body><div class='container'>");
+  add("<link rel='stylesheet' href='/style.css?v=" WEB_STYLE_CSS_VER "'>");
+  add("</head><body><div class='container'>");
 
   add("<div class='header-bar'><div class='app-header'>Tinytosh</div><div class='lang-switch'><button type='button' class='lang-btn' data-lang='en'>EN</button><button type='button' class='lang-btn' data-lang='ru'>RU</button></div></div>");
   add("<div class='panel header-panel'><div id='time-display'>" + TimeService::getCurrentTimeShort(config.time_format) + "</div>"); 
@@ -163,9 +244,9 @@ void WebServerService::handleRoot() {
   String ipAddress = WiFi.localIP().toString();
 
   add("<div class='identity-box'>");
-  add("<div class='id-text'>" + config.device_id + "</div>");
-  add("<div class='ip-text'>IP: " + ipAddress + "</div>");
-  add("<div id='pc-link-status' class='status-badge'>" + pcStatus + "</div>");
+  add("<div class='id-text'>" + escapeHtml(config.device_id) + "</div>");
+  add("<div class='ip-text'>IP: " + escapeHtml(ipAddress) + "</div>");
+  add("<div id='pc-link-status' class='status-badge'>" + escapeHtml(pcStatus) + "</div>");
   add("</div></div>");
 
   add("<form method='get' action='/save'>");
@@ -175,8 +256,14 @@ void WebServerService::handleRoot() {
   
   auto buildPinSelect = [&](String name, String label, int currentValue, bool noTopMargin = true) {
       String out = "<label" + String(noTopMargin ? " class='mt-0'" : "") + ">" + label + ":</label><select name='" + name + "' class='hw-pin'>";
+      bool foundCurrent = false;
       for (int p = 0; p <= 21; p++) {
+          if (!HardwareService::isSafeGpioPin(p)) continue;
+          if (p == currentValue) foundCurrent = true;
           out += "<option value='" + String(p) + "'" + (p == currentValue ? " selected" : "") + ">GPIO " + String(p) + "</option>";
+      }
+      if (!foundCurrent) {
+          out += "<option value='" + String(currentValue) + "' selected>GPIO " + String(currentValue) + "</option>";
       }
       out += "</select>";
       return out;
@@ -202,16 +289,16 @@ void WebServerService::handleRoot() {
   add("<label class='mt-0'>Color Theme:</label>");
   add("<p class='help-text mt-0'>Customize the 4 base colors to recolor the entire app interface.</p>");
   add("<div class='dashboard-grid mt-0'>");
-  add("  <div><label class='mt-0'>App Background:</label><input type='color' name='theme_bg' id='theme_bg' value='" + config.theme_bg + "'></div>");
-  add("  <div><label class='mt-0'>Surface / Panels:</label><input type='color' name='theme_card' id='theme_card' value='" + config.theme_card + "'></div>");
-  add("  <div><label class='mt-0'>Primary Accent (Highlights):</label><input type='color' name='theme_accent' id='theme_accent' value='" + config.theme_accent + "'></div>");
-  add("  <div><label class='mt-0'>Main Text:</label><input type='color' name='theme_text' id='theme_text' value='" + config.theme_text + "'></div>");
+  add("  <div><label class='mt-0'>App Background:</label><input type='color' name='theme_bg' id='theme_bg' value='" + escapeHtml(config.theme_bg) + "'></div>");
+  add("  <div><label class='mt-0'>Surface / Panels:</label><input type='color' name='theme_card' id='theme_card' value='" + escapeHtml(config.theme_card) + "'></div>");
+  add("  <div><label class='mt-0'>Primary Accent (Highlights):</label><input type='color' name='theme_accent' id='theme_accent' value='" + escapeHtml(config.theme_accent) + "'></div>");
+  add("  <div><label class='mt-0'>Main Text:</label><input type='color' name='theme_text' id='theme_text' value='" + escapeHtml(config.theme_text) + "'></div>");
   add("</div><hr>");
 
-  add("<label>Data Sync Interval (Mins):</label><input type='number' name='refresh_min' value='" + String(config.refresh_interval_min) + "'>");
+  add("<label>Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' name='refresh_min' value='" + String(config.refresh_interval_min) + "'>");
   add("<label class='checkbox-label mt-0' style='margin-top: 10px !important;'><input type='checkbox' id='autoCycle' name='auto_cycle' value='1' " + String(config.screen_auto_cycle ? "checked" : "") + "> Cycle Screens Automatically</label>");
   add("<p class='help-text mt-0'>If disabled, screens will only change when you press the button.</p>");
-  add("<label>Screen Cycle Interval (Secs):</label><input type='number' id='screenIntInput' name='screen_int' value='" + String(config.screen_interval_sec) + "'>");
+  add("<label>Screen Cycle Interval (Secs):</label><input type='number' min='1' max='3600' id='screenIntInput' name='screen_int' value='" + String(config.screen_interval_sec) + "'>");
 
   add("<label class='anim-label'>Active Animations:</label>");
   add("<p class='help-text mt-0' style='margin-bottom: 10px;'>If 'None' is unchecked, select which animations to cycle through.</p>");
@@ -246,7 +333,7 @@ void WebServerService::handleRoot() {
 
   add("<fieldset id='manualFields' class='collapsible'>");
   add("<legend>Manual Location Entry</legend>");
-  add("<label>City Name:</label><input type='text' name='city' value='" + config.city + "'>");
+  add("<label>City Name:</label><input type='text' name='city' value='" + escapeHtml(config.city) + "'>");
   
   add("<div class='dashboard-grid mt-0'>");
   add("  <div><label class='mt-0'>Latitude:</label><input type='number' step='any' name='latitude' value='" + String(config.latitude, 4) + "'></div>");
@@ -303,19 +390,21 @@ void WebServerService::handleRoot() {
   add("</select>");
 
   add("<div id='dimStartContainer' style='display: none;'>");
-  add("  <label>Dim Start Time:</label><input type='time' name='night_dim_start' value='" + String(config.night_dim_start) + "'>");
+  add("  <label>Dim Start Time:</label><input type='time' name='night_dim_start' value='" + escapeHtml(config.night_dim_start) + "'>");
   add("</div>");
 
   add("<div class='dashboard-grid'>"); 
-  add("  <div><label class='mt-0'>Start Time:</label><input type='time' name='night_start' value='" + String(config.night_start) + "'></div>");
-  add("  <div><label class='mt-0'>End Time:</label><input type='time' name='night_end' value='" + String(config.night_end) + "'></div>");
+  add("  <div><label class='mt-0'>Start Time:</label><input type='time' name='night_start' value='" + escapeHtml(config.night_start) + "'></div>");
+  add("  <div><label class='mt-0'>End Time:</label><input type='time' name='night_end' value='" + escapeHtml(config.night_end) + "'></div>");
   add("</div></fieldset></div>");
 
   add("<div class='panel'><h3 class='panel-title'>Screen Display Order</h3>");
   add("<p class='help-text mt-0' style='margin-bottom: 15px;'>Drag and drop to rearrange. Disabled screens are locked at the bottom.</p>");
   add("<ul id='sortable-list' class='sortable-list'>");
   
-  for (int screenId = 0; screenId < NUM_SCREENS; screenId++) {
+  for (int i = 0; i < NUM_SCREENS; i++) {
+    int screenId = config.screen_order[i];
+    if (screenId < 0 || screenId >= NUM_SCREENS) continue;
     String targetId = "";
     switch(screenId) {
       case SCREEN_TIME: targetId = "showTime"; break;
@@ -352,7 +441,7 @@ void WebServerService::handleRoot() {
               
               add("<div class='dashboard-grid'>");
               add("<div class='tile'><div class='tile-icon'>🕒</div><div class='tile-value' id='preview-time'>" + TimeService::getCurrentTimeShort(config.time_format) + "</div><div class='tile-label'>Current Time</div></div>");
-              add("<div class='tile'><div class='tile-icon'>🌐</div><div class='tile-value' id='preview-tz' style='font-size:1.2rem'>" + config.timezone + "</div><div class='tile-label'>Timezone</div></div>");
+              add("<div class='tile'><div class='tile-icon'>🌐</div><div class='tile-value' id='preview-tz' style='font-size:1.2rem'>" + escapeHtml(config.timezone) + "</div><div class='tile-label'>Timezone</div></div>");
               add("</div>");
               
               add("<label class='checkbox-label'><input type='checkbox' name='date_display' value='1' " + String(config.date_display ? "checked" : "") + "> Display Date Below Time</label>");
@@ -437,7 +526,7 @@ void WebServerService::handleRoot() {
               add("<hr>");
               add("<label class='checkbox-label' id='customWeatherSyncLbl'><input type='checkbox' id='customWeatherSyncChk' name='custom_weather_sync_ui' value='1' " + String(config.custom_weather_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
               add("<div id='customWeatherSyncFields' class='collapsible" + String(config.custom_weather_int_min > 0 ? "" : " hidden") + "'>");
-              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customWeatherSyncInt' name='custom_weather_int_min' value='" + String(config.custom_weather_int_min > 0 ? config.custom_weather_int_min : config.refresh_interval_min) + "'>");
+              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customWeatherSyncInt' name='custom_weather_int_min' value='" + String(config.custom_weather_int_min > 0 ? config.custom_weather_int_min : config.refresh_interval_min) + "'>");
               add("</div>");
               add("</div></div>");
               break;
@@ -502,7 +591,7 @@ void WebServerService::handleRoot() {
               add("<hr>");
               add("<label class='checkbox-label' id='customAqiSyncLbl'><input type='checkbox' id='customAqiSyncChk' name='custom_aqi_sync_ui' value='1' " + String(config.custom_aqi_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
               add("<div id='customAqiSyncFields' class='collapsible" + String(config.custom_aqi_int_min > 0 ? "" : " hidden") + "'>");
-              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customAqiSyncInt' name='custom_aqi_int_min' value='" + String(config.custom_aqi_int_min > 0 ? config.custom_aqi_int_min : config.refresh_interval_min) + "'>");
+              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customAqiSyncInt' name='custom_aqi_int_min' value='" + String(config.custom_aqi_int_min > 0 ? config.custom_aqi_int_min : config.refresh_interval_min) + "'>");
               add("</div>");
               add("</div></div>");
               break;
@@ -581,7 +670,7 @@ void WebServerService::handleRoot() {
             add("<hr>");
             add("<label class='checkbox-label' id='customIssSyncLbl'><input type='checkbox' id='customIssSyncChk' name='custom_iss_sync_ui' value='1' " + String(config.custom_iss_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
             add("<div id='customIssSyncFields' class='collapsible" + String(config.custom_iss_int_min > 0 ? "" : " hidden") + "'>");
-            add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customIssSyncInt' name='custom_iss_int_min' value='" + String(config.custom_iss_int_min > 0 ? config.custom_iss_int_min : config.refresh_interval_min) + "'>");
+            add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customIssSyncInt' name='custom_iss_int_min' value='" + String(config.custom_iss_int_min > 0 ? config.custom_iss_int_min : config.refresh_interval_min) + "'>");
             add("</div>");
             add("</div></div>");
             break;
@@ -589,7 +678,8 @@ void WebServerService::handleRoot() {
 
           case SCREEN_FLIGHT: {
               FlightData& flight = state->flight;
-              bool flightValid = (config.flight_mode == "closest") ? (flight.closest.callsign.length() > 0) : (flight.aircraft_count > 0);
+              const bool closestMode = config.flight_mode == "closest";
+              const bool flightValid = flight.hasAircraft(closestMode);
 
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
               add("<label class='checkbox-label mt-0'><input type='checkbox' id='showFlight' name='show_flight' value='1' " + String(config.show_flight ? "checked" : "") + "> Flight Radar Screen</label>");
@@ -603,15 +693,15 @@ void WebServerService::handleRoot() {
 
               add("<div class='dashboard-grid'>");
               {
-                  const FlightAircraft& c = (config.flight_mode == "closest") ? flight.closest : flight.aircraft[0];
+                  const FlightAircraft& c = closestMode ? flight.closest : flight.aircraft[0];
 
-                  String closestVal = (flightValid && c.callsign.length() > 0) ? c.callsign : "--";
-                  if (flightValid && config.flight_mode == "closest") {
-                      String routeVal = c.has_route ? (c.origin_code + " &rarr; " + c.destination_code) : "N/A";
+                  String closestVal = (flightValid && c.callsign.length() > 0) ? escapeHtml(c.callsign) : "--";
+                  if (flightValid && closestMode) {
+                      String routeVal = c.has_route ? (escapeHtml(c.origin_code) + " &rarr; " + escapeHtml(c.destination_code)) : "N/A";
                       closestVal += "<br><span style='font-size:0.8rem'>" + routeVal + "</span>";
                   }
 
-                  add("<div class='tile'><div class='tile-icon'>🛩️</div><div class='tile-value' id='flight-count'>" + (flightValid ? String(flight.aircraft_count) : String("--")) + "</div><div class='tile-label'>Aircraft Nearby</div></div>");
+                  add("<div class='tile'><div class='tile-icon'>🛩️</div><div class='tile-value' id='flight-count'>" + (flightValid ? String(flight.aircraftCount(closestMode)) : String("--")) + "</div><div class='tile-label'>Aircraft Nearby</div></div>");
                   add("<div class='tile'><div class='tile-icon'>✈️</div><div class='tile-value' id='flight-closest' style='font-size:1.2rem'>" + closestVal + "</div><div class='tile-label'>Closest Aircraft</div></div>");
               }
               add("</div></div>");
@@ -647,7 +737,7 @@ void WebServerService::handleRoot() {
               add("<hr>");
               add("<label class='checkbox-label' id='customFlightSyncLbl'><input type='checkbox' id='customFlightSyncChk' name='custom_flight_sync_ui' value='1' " + String(config.custom_flight_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
               add("<div id='customFlightSyncFields' class='collapsible" + String(config.custom_flight_int_min > 0 ? "" : " hidden") + "'>");
-              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customFlightSyncInt' name='custom_flight_int_min' value='" + String(config.custom_flight_int_min > 0 ? config.custom_flight_int_min : config.refresh_interval_min) + "'>");
+              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customFlightSyncInt' name='custom_flight_int_min' value='" + String(config.custom_flight_int_min > 0 ? config.custom_flight_int_min : config.refresh_interval_min) + "'>");
               add("</div>");
               add("</div></div>");
               break;
@@ -697,7 +787,7 @@ void WebServerService::handleRoot() {
               add("<hr>");
               add("<label class='checkbox-label' id='customStockSyncLbl'><input type='checkbox' id='customStockSyncChk' name='custom_stock_sync_ui' value='1' " + String(config.custom_stock_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
               add("<div id='customStockSyncFields' class='collapsible" + String(config.custom_stock_int_min > 0 ? "" : " hidden") + "'>");
-              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customStockSyncInt' name='custom_stock_int_min' value='" + String(config.custom_stock_int_min > 0 ? config.custom_stock_int_min : config.refresh_interval_min) + "'>");
+              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customStockSyncInt' name='custom_stock_int_min' value='" + String(config.custom_stock_int_min > 0 ? config.custom_stock_int_min : config.refresh_interval_min) + "'>");
               add("</div>");
               add("</div></div>");
               break;
@@ -720,7 +810,7 @@ void WebServerService::handleRoot() {
               add("<hr>");
               add("<label class='checkbox-label' id='customCryptoSyncLbl'><input type='checkbox' id='customCryptoSyncChk' name='custom_crypto_sync_ui' value='1' " + String(config.custom_crypto_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
               add("<div id='customCryptoSyncFields' class='collapsible" + String(config.custom_crypto_int_min > 0 ? "" : " hidden") + "'>");
-              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customCryptoSyncInt' name='custom_crypto_int_min' value='" + String(config.custom_crypto_int_min > 0 ? config.custom_crypto_int_min : config.refresh_interval_min) + "'>");
+              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customCryptoSyncInt' name='custom_crypto_int_min' value='" + String(config.custom_crypto_int_min > 0 ? config.custom_crypto_int_min : config.refresh_interval_min) + "'>");
               add("</div>");
               add("</div></div>");
               break;
@@ -743,7 +833,7 @@ void WebServerService::handleRoot() {
               add("<hr>");
               add("<label class='checkbox-label' id='customCurrencySyncLbl'><input type='checkbox' id='customCurrencySyncChk' name='custom_currency_sync_ui' value='1' " + String(config.custom_currency_int_min > 0 ? "checked" : "") + "> Custom Data Sync</label>");
               add("<div id='customCurrencySyncFields' class='collapsible" + String(config.custom_currency_int_min > 0 ? "" : " hidden") + "'>");
-              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' id='customCurrencySyncInt' name='custom_currency_int_min' value='" + String(config.custom_currency_int_min > 0 ? config.custom_currency_int_min : config.refresh_interval_min) + "'>");
+              add("<label class='mt-0'>Custom Data Sync Interval (Mins):</label><input type='number' min='1' max='1440' id='customCurrencySyncInt' name='custom_currency_int_min' value='" + String(config.custom_currency_int_min > 0 ? config.custom_currency_int_min : config.refresh_interval_min) + "'>");
               add("</div>");
               add("</div></div>");
               break;
@@ -785,10 +875,10 @@ void WebServerService::handleRoot() {
               }
 
               add("<div class='dashboard-grid'>");
-              add("<div class='tile'><div class='tile-icon'>🎵</div><div class='tile-value' id='web-media-status' style='font-size:1.2rem'>" + media.status + "</div><div class='tile-label'>Status</div></div>");
-              add("<div class='tile'><div class='tile-icon'>🎧</div><div class='tile-value' id='web-media-name' style='font-size:1.2rem'>" + media.name + "</div><div class='tile-label'>Track</div></div>");
-              add("<div class='tile'><div class='tile-icon'>👤</div><div class='tile-value' id='web-media-author' style='font-size:1.2rem'>" + media.author + "</div><div class='tile-label'>Author</div></div>");
-              add("<div class='tile'><div class='tile-icon'>💿</div><div class='tile-value' id='web-media-album' style='font-size:1.2rem'>" + media.album + "</div><div class='tile-label'>Album</div></div>");
+              add("<div class='tile'><div class='tile-icon'>🎵</div><div class='tile-value' id='web-media-status' style='font-size:1.2rem'>" + escapeHtml(media.status) + "</div><div class='tile-label'>Status</div></div>");
+              add("<div class='tile'><div class='tile-icon'>🎧</div><div class='tile-value' id='web-media-name' style='font-size:1.2rem'>" + escapeHtml(media.name) + "</div><div class='tile-label'>Track</div></div>");
+              add("<div class='tile'><div class='tile-icon'>👤</div><div class='tile-value' id='web-media-author' style='font-size:1.2rem'>" + escapeHtml(media.author) + "</div><div class='tile-label'>Author</div></div>");
+              add("<div class='tile'><div class='tile-icon'>💿</div><div class='tile-value' id='web-media-album' style='font-size:1.2rem'>" + escapeHtml(media.album) + "</div><div class='tile-label'>Album</div></div>");
               add("</div></div>");
               add("<label class='checkbox-label'><input type='checkbox' name='hide_empty_media' value='1' " + String(config.hide_empty_media ? "checked" : "") + "> Hide empty screen</label>");
               add("<p class='help-text mt-0'>Screen is excluded from rotation when there is no data.</p>");
@@ -809,8 +899,8 @@ void WebServerService::handleRoot() {
               }
               
               add("<div class='dashboard-grid'>");
-              add("<div class='tile'><div class='tile-icon'>🖨️</div><div class='tile-value' id='bambu-status' style='font-size:1.2rem'>" + state->bambu.status + "</div><div class='tile-label'>Status</div></div>");
-              add("<div class='tile'><div class='tile-icon'>⏳</div><div class='tile-value' id='bambu-prog' style='font-size:1.1rem'>" + String(state->bambu.progress) + "% | " + String(state->bambu.time_left) + "m<br><span style='font-size:0.9rem'>Layers: " + String(state->bambu.layer) + "/" + String(state->bambu.total_layers) + "</span></div><div class='tile-label'>Progress</div></div>");
+              add("<div class='tile'><div class='tile-icon'>🖨️</div><div class='tile-value' id='bambu-status' style='font-size:1.2rem'>" + escapeHtml(state->bambu.status) + "</div><div class='tile-label'>Status</div></div>");
+              add("<div class='tile'><div class='tile-icon'>⏳</div><div class='tile-value' id='bambu-prog' style='font-size:1.1rem'>" + String(state->bambu.progress) + "% | " + String(state->bambu.time_left) + "m<br><span style='font-size:0.9rem'>Layer: " + String(state->bambu.layer) + "/" + String(state->bambu.total_layers) + "</span></div><div class='tile-label'>Progress</div></div>");
               add("<div class='tile'><div class='tile-icon'>🌡️</div><div class='tile-value' id='bambu-temps' style='font-size:1.1rem'>Nozzle: " + String(state->bambu.nozzle_temp, 1) + "/" + String(state->bambu.nozzle_target, 1) + "<br>Bed: " + String(state->bambu.bed_temp, 1) + "/" + String(state->bambu.bed_target, 1) + "</div><div class='tile-label'>Temperatures</div></div>");
               add("<div class='tile'><div class='tile-icon'>💨</div><div class='tile-value' id='bambu-fans' style='font-size:1.2rem'>Part: " + String(state->bambu.fan_part) + " | Aux: " + String(state->bambu.fan_aux) + "</div><div class='tile-label'>Fans</div></div>");
               add("</div></div>");
@@ -818,9 +908,9 @@ void WebServerService::handleRoot() {
               add("<label class='checkbox-label'><input type='checkbox' name='hide_empty_bambu' value='1' " + String(config.hide_empty_bambu ? "checked" : "") + "> Hide empty screen</label>");
               add("<p class='help-text mt-0'>Screen is excluded from rotation when printer is offline.</p>");
 
-              add("<label>Printer IP Address:</label><input type='text' name='bambu_ip' placeholder='e.g. 192.168.0.100' value='" + config.bambu_ip + "'>");
-              add("<label>Printer Serial Number:</label><input type='text' name='bambu_sn' placeholder='e.g. 00M...' value='" + config.bambu_sn + "'>");
-              add("<label>Printer Access Code:</label><input type='text' name='bambu_code' placeholder='e.g. 1234abcd' value='" + config.bambu_code + "'>");
+              add("<label>Printer IP Address:</label><input type='text' name='bambu_ip' placeholder='e.g. 192.168.0.100' value='" + escapeHtml(config.bambu_ip) + "'>");
+              add("<label>Printer Serial Number:</label><input type='text' name='bambu_sn' placeholder='e.g. 00M...' value='" + escapeHtml(config.bambu_sn) + "'>");
+              add("<label>Printer Access Code:</label><input type='text' name='bambu_code' placeholder='e.g. 1234abcd' value='" + escapeHtml(config.bambu_code) + "'>");
               add("</div></div>");
               break;
           }
@@ -850,13 +940,14 @@ void WebServerService::handleRoot() {
   add("<hr>");
   add("<label class='mt-0'>Manual Update (.bin file):</label>");
   add("<p class='help-text mt-0'>Upload app-en.bin or app-ru.bin (not factory .bin) to update over Wi-Fi.</p>");
-  add("<input type='file' id='ota-file' accept='.bin'>");
+  add("<input type='file' id='ota-file' accept='.bin' data-max-size='" + String(otaPartitionCapacity()) + "'>");
   add("<button type='button' id='ota-upload-btn'>⬆️ Upload & Flash Firmware</button>");
   add("<div id='ota-progress-wrap' class='hidden' style='margin-top:10px;background:var(--surface-active);border:1px solid var(--border-subtle);border-radius:6px;overflow:hidden;height:14px;'><div id='ota-progress-bar' style='height:100%;width:0%;background:var(--primary-main);transition:width 0.15s;'></div></div>");
   add("</div>");
   
-  add("<script src='/i18n.js?v=4'></script><script>");
+  add("<script src='/i18n.js?v=" WEB_I18N_JS_VER "'></script><script>");
   add("let formDirty = false;");
+  add("let initialListsHydrated = false;");
 
   add("function updateVisibility(){");
   add("  var pairs = [['autoDetect','manualFields',true], ['nightMode','nightFields',false], ['showTime', 'timeContent',false], ['showCalendar', 'calendarContent',false], ['showWeather','weatherContent',false], ['showDaylight','daylightContent',false], ['showMoon','moonContent',false], ['showIss','issContent',false], ['showFlight','flightContent',false], ['showPopulation','popContent',false], ['showPc','pcContent',false], ['showCrypto','cryptoContent',false], ['showCurrency','currencyContent',false], ['showStock','stockContent',false], ['showAQI','aqiContent',false], ['showMedia','mediaContent',false], ['showBambu','bambuContent',false], ['customWeatherSyncChk','customWeatherSyncFields',false], ['customAqiSyncChk','customAqiSyncFields',false], ['customStockSyncChk','customStockSyncFields',false], ['customCryptoSyncChk','customCryptoSyncFields',false], ['customCurrencySyncChk','customCurrencySyncFields',false], ['customIssSyncChk','customIssSyncFields',false], ['customFlightSyncChk','customFlightSyncFields',false]];");
@@ -1120,18 +1211,22 @@ void WebServerService::handleRoot() {
   add("  let mask = 0; document.querySelectorAll('.anim-chk').forEach(cb => { if(cb.checked) mask += parseInt(cb.value); });");
   add("  const formData = new FormData(e.target);");
   add("  const jsonObj = {};");
+  add("  const NUMERIC_FIELDS = new Set(['sda_pin','scl_pin','button_pin','refresh_min','screen_int','night_action','flight_radius_nm','latitude','longitude','anim_mask','weather_show_header','aqi_show_header','custom_weather_int_min','custom_aqi_int_min','custom_stock_int_min','custom_crypto_int_min','custom_currency_int_min','custom_iss_int_min','custom_flight_int_min']);");
   add("  formData.forEach((value, key) => {");
   add("    if (value === 'on') jsonObj[key] = 1;");
-  add("    else if (!isNaN(value) && value.trim() !== '') jsonObj[key] = Number(value);");
+  add("    else if (NUMERIC_FIELDS.has(key) && value.trim() !== '' && !isNaN(value)) jsonObj[key] = Number(value);");
   add("    else jsonObj[key] = value;");
   add("  });");
 
   add("  e.target.querySelectorAll('input[type=\"checkbox\"]').forEach(cb => { jsonObj[cb.name] = cb.checked ? 1 : 0; });");
-  add("  jsonObj['stock_symbols'] = Array.from(e.target.querySelectorAll('select[name=\"stock_symbols[]\"]')).map(s => s.value);");
-  add("  jsonObj['crypto_ids'] = Array.from(e.target.querySelectorAll('select[name=\"crypto_ids[]\"]')).map(s => Number(s.value));");
-  add("  jsonObj['currency_bases'] = Array.from(e.target.querySelectorAll('select[name=\"currency_bases[]\"]')).map(s => s.value);");
-  add("  jsonObj['currency_targets'] = Array.from(e.target.querySelectorAll('select[name=\"currency_targets[]\"]')).map(s => s.value);");
-  add("  jsonObj['currency_multipliers'] = Array.from(e.target.querySelectorAll('select[name=\"currency_multipliers[]\"]')).map(s => Number(s.value));");
+  add("  const stockRows = Array.from(e.target.querySelectorAll('select[name=\"stock_symbols[]\"]')).map(s => s.value);");
+  add("  const cryptoRows = Array.from(e.target.querySelectorAll('select[name=\"crypto_ids[]\"]')).map(s => Number(s.value));");
+  add("  const currBases = Array.from(e.target.querySelectorAll('select[name=\"currency_bases[]\"]')).map(s => s.value);");
+  add("  const currTargets = Array.from(e.target.querySelectorAll('select[name=\"currency_targets[]\"]')).map(s => s.value);");
+  add("  const currMults = Array.from(e.target.querySelectorAll('select[name=\"currency_multipliers[]\"]')).map(s => Number(s.value));");
+  add("  if (initialListsHydrated || stockRows.length > 0) jsonObj['stock_symbols'] = stockRows;");
+  add("  if (initialListsHydrated || cryptoRows.length > 0) jsonObj['crypto_ids'] = cryptoRows;");
+  add("  if (initialListsHydrated || currBases.length > 0) { jsonObj['currency_bases'] = currBases; jsonObj['currency_targets'] = currTargets; jsonObj['currency_multipliers'] = currMults; }");
   add("  jsonObj['weather_values'] = Array.from(e.target.querySelectorAll('.weather-val-chk:checked')).map(cb => cb.dataset.key);");
   add("  jsonObj['aqi_values'] = Array.from(e.target.querySelectorAll('.aqi-val-chk:checked')).map(cb => cb.dataset.key);");
   add("  const customSyncPairs = [['customWeatherSyncChk','customWeatherSyncInt','custom_weather_int_min'], ['customAqiSyncChk','customAqiSyncInt','custom_aqi_int_min'], ['customStockSyncChk','customStockSyncInt','custom_stock_int_min'], ['customCryptoSyncChk','customCryptoSyncInt','custom_crypto_int_min'], ['customCurrencySyncChk','customCurrencySyncInt','custom_currency_int_min'], ['customIssSyncChk','customIssSyncInt','custom_iss_int_min'], ['customFlightSyncChk','customFlightSyncInt','custom_flight_int_min']];");
@@ -1140,11 +1235,12 @@ void WebServerService::handleRoot() {
   add("  jsonObj['screen_order'] = document.getElementById('screenOrderInput').value;");
 
   add("  if (typeof jsonObj['city'] === 'string') {");
-  add("    jsonObj['city'] = jsonObj['city'].trim().toLowerCase().replace(/(^|[\\s'-])[a-z]/g, m => m.toUpperCase());");
+  add("    jsonObj['city'] = jsonObj['city'].trim();");
   add("  }");
 
   add("  const btn = document.querySelector('button[type=\"submit\"]');");
-  add("  btn.innerText = window.t('⏳ Saving...');");
+  add("  const trBtn = (s) => window.t ? window.t(s) : s;");
+  add("  btn.innerText = trBtn('⏳ Saving...');");
   add("  btn.style.opacity = '0.7';");
   add("  btn.disabled = true;");
   
@@ -1154,19 +1250,20 @@ void WebServerService::handleRoot() {
   add("  fetch('/save', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(grouped) })");
   add("    .then(r => {");
   add("      if (r.ok) {");
-  add("        btn.innerText = window.t('✅ Saved Successfully!');");
+  add("        btn.innerText = trBtn('✅ Saved Successfully!');");
   add("        btn.style.backgroundColor = 'var(--text-main)';");
   add("        formDirty = false;");
   add("        setTimeout(updateData, 1000);");
   add("      } else { throw new Error('Backend Error'); }");
   add("    })");
   add("    .catch(e => {");
-  add("      btn.innerText = window.t('❌ Failed to Save');");
+  add("      btn.innerText = trBtn('❌ Failed to Save');");
   add("      btn.style.backgroundColor = 'var(--text-main)';");
   add("    })");
   add("    .finally(() => {");
   add("      setTimeout(() => {");
-  add("        btn.innerText = window.t('💾 Save & Apply All Settings');");
+  add("        btn.innerText = '💾 Save & Apply All Settings';");
+  add("        if (window.applyUiLanguage) { const ul = document.getElementById('ui_lang'); window.applyUiLanguage(ul ? ul.value : 'en'); }");
   add("        btn.style.backgroundColor = 'var(--primary-main)';");
   add("        btn.style.opacity = '1';");
   add("        btn.disabled = false;");
@@ -1180,6 +1277,7 @@ void WebServerService::handleRoot() {
 
   add("let otaBusy = false;");
   add("function updateData() { if (otaBusy) return; fetch('/update').then(r => r.json()).then(d => {");
+  add("  const escHtml = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>\"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[m]));");
   add("  const set = (id, val, html=false) => { const el = document.getElementById(id); if(el) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };");
   add("  const hide = (id, state) => { const el = document.getElementById(id); if(el) el.classList.toggle('hidden', state); };");
 
@@ -1187,6 +1285,15 @@ void WebServerService::handleRoot() {
   add("  const setCb = (id, val, byName=false) => { const el = byName ? document.querySelector('[name=\"'+id+'\"]') : document.getElementById(id); if(el) el.checked = (val === 1 || val === true || val === '1'); };");
   add("  const setRadio = (name, val) => { const el = document.querySelector('[name=\"'+name+'\"][value=\"'+val+'\"]'); if(el) el.checked = true; };");
 
+  add("  if (d.config !== undefined && !initialListsHydrated) {");
+  add("    const prevDirty = formDirty;");
+  add("    const c = d.config;");
+  add("    const stCont = document.getElementById('stock-list-container'); if (stCont && stCont.children.length === 0) { (c.stocks.symbols && c.stocks.symbols.length > 0 ? c.stocks.symbols : ['AAPL']).forEach(s => window.addStockRow(s)); }");
+  add("    const crCont = document.getElementById('crypto-list-container'); if (crCont && crCont.children.length === 0) { (c.crypto.ids && c.crypto.ids.length > 0 ? c.crypto.ids : [90]).forEach(cId => window.addCryptoRow(cId)); }");
+  add("    const cuCont = document.getElementById('currency-list-container'); if (cuCont && cuCont.children.length === 0) { if (c.currency.bases && c.currency.bases.length > 0) { for(let i=0; i<c.currency.bases.length; i++) window.addCurrencyRow(c.currency.bases[i], c.currency.targets[i], c.currency.multipliers[i]); } else { window.addCurrencyRow('usd', 'eur', 1); } }");
+  add("    formDirty = prevDirty;");
+  add("    initialListsHydrated = true;");
+  add("  }");
   add("  if (d.config !== undefined && !formDirty) {");
   add("    const c = d.config;");
   add("    setVal('theme_bg', c.theme.bg || '#000000'); setVal('theme_card', c.theme.card || '#111111'); setVal('theme_accent', c.theme.accent || '#ffffff'); setVal('theme_text', c.theme.text || '#ffffff'); applyLiveTheme();");
@@ -1322,7 +1429,7 @@ void WebServerService::handleRoot() {
   add("  set('preview-date', st.general && st.general.date);");
 
   add("  set('preview-tz', d.config && d.config.general.timezone);");
-  add("  if (st.calendar && st.calendar.count !== undefined) { set('preview-hol', st.calendar.count > 0 ? st.calendar.count : 'No holiday data'); }");
+  add("  if (st.calendar && st.calendar.count !== undefined) { const trCal = (s) => window.t ? window.t(s) : s; set('preview-hol', st.calendar.count > 0 ? st.calendar.count : trCal('No holiday data')); }");
 
   add("  updateLiveHeader();");
 
@@ -1390,19 +1497,19 @@ void WebServerService::handleRoot() {
 
   add("  if (st.stocks && st.stocks.data && st.stocks.data.length > 0) {");
   add("    hide('stock-no-data', true); hide('stock-grid', false); let p='', c='';");
-  add("    st.stocks.data.forEach(s => { p += s.symbol + ': $' + s.price + '<br>'; c += (parseFloat(s.change) >= 0 ? '+' : '') + s.change + '%<br>'; });");
+  add("    st.stocks.data.forEach(s => { p += escHtml(s.symbol) + ': $' + escHtml(s.price) + '<br>'; c += (parseFloat(s.change) >= 0 ? '+' : '') + escHtml(s.change) + '%<br>'; });");
   add("    set('stock-price', p, true); set('stock-change', c, true); set('stock-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('stock-no-data', false); hide('stock-grid', true); }");
 
   add("  if (st.crypto && st.crypto.data && st.crypto.data.length > 0) {");
   add("    hide('crypto-no-data', true); hide('crypto-grid', false); let p='', c='';");
-  add("    st.crypto.data.forEach(s => { p += s.symbol + ': $' + s.price + '<br>'; c += (parseFloat(s.change) >= 0 ? '+' : '') + s.change + '%<br>'; });");
+  add("    st.crypto.data.forEach(s => { p += escHtml(s.symbol) + ': $' + escHtml(s.price) + '<br>'; c += (parseFloat(s.change) >= 0 ? '+' : '') + escHtml(s.change) + '%<br>'; });");
   add("    set('crypto-price', p, true); set('crypto-change', c, true); set('crypto-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('crypto-no-data', false); hide('crypto-grid', true); }");
 
   add("  if (st.currency && st.currency.data && st.currency.data.length > 0) {");
   add("    hide('currency-no-data', true); hide('currency-grid', false); let b='', t='';");
-  add("    st.currency.data.forEach(s => { b += s.base_text + '<br>'; t += s.target_text + '<br>'; });");
+  add("    st.currency.data.forEach(s => { b += escHtml(s.base_text) + '<br>'; t += escHtml(s.target_text) + '<br>'; });");
   add("    set('currency-base-val', b, true); set('currency-target-val', t, true); set('currency-upd', tr('Last Update: ' + st.weather.update_time));");
   add("  } else { hide('currency-no-data', false); hide('currency-grid', true); }");
 
@@ -1434,20 +1541,140 @@ void WebServerService::handleRoot() {
   add("  if (st.flight !== undefined) {");
   add("    hide('flight-no-data', true); hide('flight-grid', false);");
   add("    set('flight-count', st.flight.count);");
-  add("    var flClosest = st.flight.callsign ? st.flight.callsign : '--';");
-  add("    if (st.flight.route !== undefined) { flClosest += \"<br><span style='font-size:0.8rem'>\" + st.flight.route + '</span>'; }");
+  add("    var flClosest = st.flight.callsign ? escHtml(st.flight.callsign) : '--';");
+  add("    if (st.flight.route !== undefined) { flClosest += \"<br><span style='font-size:0.8rem'>\" + escHtml(st.flight.route) + '</span>'; }");
   add("    set('flight-closest', flClosest, true);");
   add("  } else { hide('flight-no-data', false); hide('flight-grid', true); }");
 
   add("  if (st.pc && st.pc.status !== undefined) set('pc-link-status', window.t ? window.t(st.pc.status) : st.pc.status);");
   add("}).catch(e => console.log('Sync error:', e)); }");
-  add("document.querySelectorAll('.lang-btn').forEach(btn => btn.addEventListener('click', () => { const lang = btn.dataset.lang; if (window.applyUiLanguage) window.applyUiLanguage(lang); fetch('/lang', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ui_lang: lang }) }).catch(()=>{}); }));");
+  add("document.querySelectorAll('.lang-btn').forEach(btn => btn.addEventListener('click', () => { const lang = btn.dataset.lang; if (window.applyUiLanguage) window.applyUiLanguage(lang); fetch('/lang', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ui_lang: lang }) }).then(() => updateData()).catch(()=>{}); }));");
   add("const uiLangSel = document.getElementById('ui_lang'); if (uiLangSel) uiLangSel.addEventListener('change', () => { if (window.applyUiLanguage) window.applyUiLanguage(uiLangSel.value); });");
-  add("let otaGithubUrl = '';");
-  add("const otaCheckBtn = document.getElementById('ota-check-btn'); const otaGhBtn = document.getElementById('ota-github-btn'); const otaStatus = document.getElementById('ota-status');");
-  add("if (otaCheckBtn) otaCheckBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; otaBusy = true; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Checking for updates...'); fetch('/ota/check').then(r => r.json()).then(d => { if (d.error) { otaStatus.innerText = tr('Check failed: ') + d.error; } else { const dispLang = (document.getElementById('display_lang') && document.getElementById('display_lang').value === 'ru') ? 'ru' : 'en'; otaGithubUrl = (dispLang === 'ru' && d.ru_url) ? d.ru_url : (d.en_url || ''); if (d.update_available) { otaStatus.innerText = tr('New version available: ') + 'v' + d.latest; otaGhBtn.classList.remove('hidden'); } else { otaStatus.innerText = tr('Up to date: ') + 'v' + d.current + ' (' + tr('latest') + ': v' + d.latest + ')'; if (otaGithubUrl) otaGhBtn.classList.remove('hidden'); } } }).catch(e => { otaStatus.innerText = tr('Check failed: ') + e; }).finally(() => { otaBusy = false; otaCheckBtn.disabled = false; }); });");
-  add("if (otaGhBtn) otaGhBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; if (!otaGithubUrl) return; otaBusy = true; otaGhBtn.disabled = true; otaCheckBtn.disabled = true; otaStatus.innerText = tr('Downloading & flashing via Wi-Fi... Do not unplug!'); fetch('/ota/github', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ url: otaGithubUrl }) }).then(r => r.json()).then(d => { if (d.ok) { otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); } else { otaStatus.innerText = tr('Update failed: ') + (d.error || 'Error'); otaBusy = false; otaGhBtn.disabled = false; otaCheckBtn.disabled = false; } }).catch(e => { otaStatus.innerText = tr('Update failed: ') + e; otaBusy = false; otaGhBtn.disabled = false; otaCheckBtn.disabled = false; }); });");
-  add("const otaUpBtn = document.getElementById('ota-upload-btn'); if (otaUpBtn) otaUpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('ota-file'); if (!inp || !inp.files || !inp.files[0]) { otaStatus.innerText = tr('Please select a .bin file first.'); return; } otaBusy = true; const file = inp.files[0]; const fd = new FormData(); fd.append('firmware', file); const xhr = new XMLHttpRequest(); const pw = document.getElementById('ota-progress-wrap'); const pb = document.getElementById('ota-progress-bar'); pw.classList.remove('hidden'); pb.style.width = '0%'; otaUpBtn.disabled = true; otaStatus.innerText = tr('Uploading firmware...'); xhr.timeout = 180000; xhr.upload.onprogress = e => { if (e.lengthComputable) pb.style.width = Math.round((e.loaded / e.total) * 100) + '%'; }; xhr.onload = () => { try { const d = JSON.parse(xhr.responseText); if (xhr.status === 200 && d.ok) { pb.style.width = '100%'; otaStatus.innerText = tr('Update complete! Rebooting...'); setTimeout(() => location.reload(), 6000); return; } otaStatus.innerText = tr('Update failed: ') + (d.error || xhr.status); } catch (_) { otaStatus.innerText = tr('Update failed: ') + xhr.status; } otaBusy = false; otaUpBtn.disabled = false; }; xhr.onerror = () => { otaStatus.innerText = tr('Update failed: network error'); otaBusy = false; otaUpBtn.disabled = false; }; xhr.ontimeout = () => { otaStatus.innerText = tr('Update failed: network error'); otaBusy = false; otaUpBtn.disabled = false; }; xhr.open('POST', '/ota/upload?size=' + encodeURIComponent(file.size)); xhr.send(fd); });");
+  static const char otaScript[] PROGMEM = R"ota(
+let otaGithubUrl = '';
+const otaCheckBtn = document.getElementById('ota-check-btn');
+const otaGhBtn = document.getElementById('ota-github-btn');
+const otaUpBtn = document.getElementById('ota-upload-btn');
+const otaStatus = document.getElementById('ota-status');
+const otaFile = document.getElementById('ota-file');
+const otaProgress = document.getElementById('ota-progress-bar');
+const otaProgressWrap = document.getElementById('ota-progress-wrap');
+const otaText = text => window.t ? window.t(text) : text;
+function setOtaBusy(busy) {
+  otaBusy = busy;
+  for (const control of [
+    otaCheckBtn, otaGhBtn, otaUpBtn, otaFile,
+    document.getElementById('cfg-import-btn'),
+    document.getElementById('cfg-export-btn'),
+    document.getElementById('cfg-import-file'),
+    document.querySelector('form button[type="submit"]')
+  ]) {
+    if (control) control.disabled = busy;
+  }
+  document.querySelectorAll('.lang-btn').forEach(b => { b.disabled = busy; });
+}
+async function fetchOta(path, options, timeoutMs) {
+  const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(timeoutMs) : undefined;
+  const response = await fetch(path, { ...options, signal, cache: 'no-store' });
+  const data = await response.json();
+  if (!response.ok || data.error) throw new Error(data.error || ('HTTP ' + response.status));
+  return data;
+}
+function otaRebooting() {
+  otaStatus.textContent = otaText('Update complete! Rebooting...');
+  setTimeout(() => location.reload(), 6000);
+}
+otaCheckBtn.addEventListener('click', async () => {
+  if (otaBusy) return;
+  setOtaBusy(true);
+  otaGithubUrl = '';
+  otaGhBtn.classList.add('hidden');
+  otaStatus.textContent = otaText('Checking for updates...');
+  try {
+    const info = await fetchOta('/ota/check', {}, 70000);
+    if (info.update_available) {
+      otaGithubUrl = document.getElementById('display_lang').value === 'ru' ? info.ru_url : info.en_url;
+    }
+    otaGhBtn.classList.toggle('hidden', !otaGithubUrl);
+    otaStatus.textContent = info.update_available
+      ? otaText('New version available: ') + 'v' + info.latest
+      : otaText('Up to date: ') + 'v' + info.current + ' (' + otaText('latest') + ': v' + info.latest + ')';
+  } catch (error) {
+    otaStatus.textContent = otaText('Check failed: ') + error.message;
+  } finally {
+    setOtaBusy(false);
+  }
+});
+otaGhBtn.addEventListener('click', async () => {
+  if (otaBusy || !otaGithubUrl) return;
+  setOtaBusy(true);
+  otaStatus.textContent = otaText('Downloading & flashing via Wi-Fi... Do not unplug!');
+  try {
+    await fetchOta('/ota/github', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: otaGithubUrl })
+    }, 240000);
+    otaRebooting();
+  } catch (error) {
+    otaStatus.textContent = otaText('Update failed: ') + error.message;
+    setOtaBusy(false);
+  }
+});
+otaUpBtn.addEventListener('click', () => {
+  if (otaBusy) return;
+  const file = otaFile.files[0];
+  if (!file || !file.size) {
+    otaStatus.textContent = otaText('Please select a .bin file first.');
+    return;
+  }
+  if (file.size > Number(otaFile.dataset.maxSize)) {
+    otaStatus.textContent = otaText('The firmware file does not fit in the OTA partition.');
+    return;
+  }
+  setOtaBusy(true);
+  otaProgressWrap.classList.remove('hidden');
+  otaProgress.style.width = '0%';
+  otaStatus.textContent = otaText('Uploading firmware...');
+  const xhr = new XMLHttpRequest();
+  const failed = detail => {
+    otaStatus.textContent = otaText('Update failed: ') + detail;
+    setOtaBusy(false);
+  };
+  xhr.timeout = 240000;
+  xhr.upload.onprogress = event => {
+    if (event.lengthComputable) {
+      otaProgress.style.width = Math.round(event.loaded / event.total * 100) + '%';
+    }
+  };
+  xhr.onload = () => {
+    try {
+      const result = JSON.parse(xhr.responseText);
+      if (xhr.status === 200 && result.ok) {
+        otaProgress.style.width = '100%';
+        otaRebooting();
+        return;
+      }
+      failed(result.error || xhr.status);
+    } catch (_) {
+      failed(xhr.status);
+    }
+  };
+  xhr.onerror = xhr.ontimeout = xhr.onabort = () => {
+    otaStatus.textContent = otaText('Update failed: network error');
+    setOtaBusy(false);
+  };
+  xhr.open('POST', '/ota/upload');
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.send(file);
+});
+)ota";
+  if (chunk.length() != 0) {
+    server.sendContent(chunk);
+    chunk.remove(0);
+  }
+  server.sendContent_P(otaScript);
   add("const cfgExpBtn = document.getElementById('cfg-export-btn'); const cfgImpBtn = document.getElementById('cfg-import-btn'); const cfgSt = document.getElementById('cfg-backup-status');");
   add("if (cfgExpBtn) cfgExpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; window.location.href = '/config/export'; if (cfgSt) cfgSt.innerText = tr('Backup downloaded.'); });");
   add("if (cfgImpBtn) cfgImpBtn.addEventListener('click', () => { const tr = s => window.t ? window.t(s) : s; const inp = document.getElementById('cfg-import-file'); if (!inp || !inp.files || !inp.files[0]) { cfgSt.innerText = tr('Please select a .json file first.'); return; } cfgImpBtn.disabled = true; cfgSt.innerText = tr('Importing settings...'); inp.files[0].text().then(txt => { try { JSON.parse(txt); } catch (_) { throw new Error(tr('Invalid JSON file.')); } return fetch('/config/import', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: txt }); }).then(r => r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status })).then(d => ({ ok: r.ok && d.ok, error: d.error || ('HTTP ' + r.status) }))).then(res => { if (res.ok) { formDirty = false; cfgSt.innerText = tr('Settings imported! Rebooting...'); setTimeout(() => location.reload(), 5000); } else { cfgSt.innerText = tr('Import failed: ') + res.error; cfgImpBtn.disabled = false; } }).catch(e => { cfgSt.innerText = tr('Import failed: ') + (e.message || e); cfgImpBtn.disabled = false; }); });");
@@ -1461,12 +1688,33 @@ void WebServerService::handleRoot() {
   server.sendContent(""); 
 }
 
+void WebServerService::handleStyleCss() {
+  server.sendHeader("Cache-Control", "public, max-age=86400");
+#if TINYTOSH_HAS_GZIP_ASSETS
+  server.sendHeader("Content-Encoding", "gzip");
+  server.sendHeader("Vary", "Accept-Encoding");
+  server.send_P(HTTP_OK, "text/css; charset=utf-8", reinterpret_cast<const char*>(WEB_STYLE_CSS_GZ), WEB_STYLE_CSS_GZ_LEN);
+#else
+  server.send_P(HTTP_OK, "text/css; charset=utf-8", WEB_STYLE_CSS);
+#endif
+}
+
 void WebServerService::handleI18nScript() {
   server.sendHeader("Cache-Control", "public, max-age=86400");
+#if TINYTOSH_HAS_GZIP_ASSETS
+  server.sendHeader("Content-Encoding", "gzip");
+  server.sendHeader("Vary", "Accept-Encoding");
+  server.send_P(HTTP_OK, "application/javascript; charset=utf-8", reinterpret_cast<const char*>(WEB_I18N_JS_GZ), WEB_I18N_JS_GZ_LEN);
+#else
   server.send_P(HTTP_OK, "application/javascript; charset=utf-8", WEB_I18N_SCRIPT);
+#endif
 }
 
 void WebServerService::handleLang() {
+  if (!isAllowedOrigin(server)) {
+    server.send(HTTP_FORBIDDEN, "text/plain", "Forbidden origin");
+    return;
+  }
   if (!server.hasArg("plain")) {
     server.send(HTTP_BAD_REQUEST, "text/plain", "Body not received");
     return;
@@ -1477,178 +1725,322 @@ void WebServerService::handleLang() {
     return;
   }
   if (doc.containsKey("ui_lang")) {
+    String prevLang = state->config.ui_lang;
     String lang = doc["ui_lang"].as<String>();
     state->config.ui_lang = (lang == "ru") ? "ru" : "en";
     extern ConfigManager configManager;
-    configManager.saveConfig(state->config);
+    if (!configManager.saveConfig(state->config)) {
+      state->config.ui_lang = prevLang;
+      server.send(500, "text/plain", "Failed to save config");
+      return;
+    }
   }
   server.send(HTTP_OK, "text/plain", "Saved");
 }
 
+void WebServerService::sendOtaError(int status, const String& error, bool includeVersion) {
+  otaErrorSent = true;
+  StaticJsonDocument<384> response;
+  response["ok"] = false;
+  response["error"] = error;
+  if (includeVersion) response["current"] = TINYTOSH_FW_VERSION;
+  String body;
+  serializeJson(response, body);
+  server.send(status, "application/json", body);
+}
+
 void WebServerService::handleOtaCheck() {
-  WiFi.setSleep(false);
+  if (!isSystemClockSynced()) {
+    sendOtaError(HTTP_OK, "System clock not synced (NTP required for HTTPS OTA)", true);
+    return;
+  }
+  extern DataSyncService dataSyncService;
+  if (dataSyncService.isSyncRunning()) {
+    sendOtaError(503, "Background sync in progress, try again shortly", true);
+    return;
+  }
+  struct OtaScopeGuard {
+    DataSyncService& svc;
+    explicit OtaScopeGuard(DataSyncService& s) : svc(s) { svc.setOtaActive(true); }
+    ~OtaScopeGuard() { svc.setOtaActive(false); }
+  } otaGuard(dataSyncService);
+
   WiFiClientSecure client;
-  client.setInsecure();
-  client.setHandshakeTimeout(15);
   HTTPClient http;
-  http.setReuse(false);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setUserAgent("Tinytosh-OTA");
-  http.setConnectTimeout(10000);
-  http.setTimeout(15000);
-  const char* versionUrl = "https://f0nwa.github.io/Tinytosh/version.json";
-  if (!http.begin(client, versionUrl)) {
-    server.send(HTTP_OK, "application/json", "{\"current\":\"" TINYTOSH_FW_VERSION "\",\"error\":\"HTTP init failed\"}");
+  if (!beginOtaHttp(http, client, otaVersionUrl, 15000)) {
+    sendOtaError(HTTP_OK, "HTTP init failed", true);
     return;
   }
-  int code = http.GET();
+
+  const int code = http.GET();
   if (code != HTTP_CODE_OK) {
-    String err = "{\"current\":\"" TINYTOSH_FW_VERSION "\",\"error\":\"HTTP " + String(code) + " (" + http.errorToString(code) + ")\"}";
-    http.end();
-    server.send(HTTP_OK, "application/json", err);
+    sendOtaError(HTTP_OK, otaHttpError(code, client), true);
     return;
   }
-  String payload = http.getString();
+
+  uint8_t manifest[1024];
+  const int length = http.getSize();
+  if (length <= 0 || static_cast<size_t>(length) > sizeof(manifest)) {
+    sendOtaError(HTTP_OK, "Invalid manifest size", true);
+    return;
+  }
+  const char* error = readOtaBody(http, length, 15000, [&](uint8_t* chunk, size_t offset, size_t bytes) {
+    memcpy(manifest + offset, chunk, bytes);
+    return true;
+  });
   http.end();
 
-  StaticJsonDocument<512> doc;
-  if (deserializeJson(doc, payload)) {
-    server.send(HTTP_OK, "application/json", "{\"current\":\"" TINYTOSH_FW_VERSION "\",\"error\":\"Invalid version.json\"}");
+  StaticJsonDocument<1024> manifestJson;
+  if (error || deserializeJson(manifestJson, manifest, length)) {
+    sendOtaError(HTTP_OK, error ? error : "Invalid version.json", true);
     return;
   }
-  String latest = doc["version"] | TINYTOSH_FW_VERSION;
-  String enUrl = doc["en_url"] | "";
-  String ruUrl = doc["ru_url"] | "";
-  bool avail = (latest != String(TINYTOSH_FW_VERSION));
 
-  StaticJsonDocument<512> out;
-  out["current"] = TINYTOSH_FW_VERSION;
-  out["latest"] = latest;
-  out["update_available"] = avail;
-  out["en_url"] = enUrl;
-  out["ru_url"] = ruUrl;
-  String res;
-  serializeJson(out, res);
-  server.send(HTTP_OK, "application/json", res);
+  const char* latest = manifestJson["version"] | "";
+  const char* enUrl = manifestJson["en_url"] | "";
+  const char* ruUrl = manifestJson["ru_url"] | "";
+  OtaVersion currentVersion;
+  OtaVersion publishedVersion;
+  if (!currentVersion.parse(TINYTOSH_FW_VERSION) || !publishedVersion.parse(latest) ||
+      strcmp(enUrl, otaEnglishUrl) != 0 || strcmp(ruUrl, otaRussianUrl) != 0) {
+    sendOtaError(HTTP_OK, "Invalid update manifest", true);
+    return;
+  }
+
+  StaticJsonDocument<384> response;
+  response["current"] = TINYTOSH_FW_VERSION;
+  response["latest"] = latest;
+  response["update_available"] = publishedVersion > currentVersion;
+  response["en_url"] = enUrl;
+  response["ru_url"] = ruUrl;
+  String body;
+  serializeJson(response, body);
+  server.send(HTTP_OK, "application/json", body);
 }
 
 void WebServerService::handleOtaGithub() {
-  if (!server.hasArg("plain")) {
-    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Missing body\"}");
+  if (!isAllowedOrigin(server)) {
+    sendOtaError(HTTP_FORBIDDEN, "Forbidden origin");
     return;
   }
-  StaticJsonDocument<384> doc;
-  if (deserializeJson(doc, server.arg("plain"))) {
-    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
+  if (!isSystemClockSynced()) {
+    sendOtaError(503, "System clock not synced (NTP required for HTTPS OTA)");
     return;
   }
-  String url = doc["url"] | "";
-  if (!url.startsWith("https://f0nwa.github.io/Tinytosh/") || !url.endsWith(".bin")) {
-    server.send(HTTP_FORBIDDEN, "application/json", "{\"ok\":false,\"error\":\"Untrusted URL\"}");
+  extern DataSyncService dataSyncService;
+  if (dataSyncService.isSyncRunning()) {
+    sendOtaError(503, "Background sync in progress, try again shortly");
+    return;
+  }
+  struct OtaScopeGuard {
+    DataSyncService& svc;
+    explicit OtaScopeGuard(DataSyncService& s) : svc(s) { svc.setOtaActive(true); }
+    ~OtaScopeGuard() { svc.setOtaActive(false); }
+  } otaGuard(dataSyncService);
+
+  StaticJsonDocument<384> request;
+  if (!server.hasArg("plain") || deserializeJson(request, server.arg("plain"))) {
+    sendOtaError(HTTP_BAD_REQUEST, "Invalid request body");
+    return;
+  }
+  const String url = request["url"] | "";
+  if (url != otaEnglishUrl && url != otaRussianUrl) {
+    sendOtaError(HTTP_FORBIDDEN, "Untrusted URL");
+    return;
+  }
+
+  WiFiClientSecure client;
+  HTTPClient http;
+  if (!beginOtaHttp(http, client, url, 30000)) {
+    sendOtaError(500, "HTTP init failed");
+    return;
+  }
+  const int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    sendOtaError(500, otaHttpError(code, client));
+    return;
+  }
+
+  const int length = http.getSize();
+  if (length < static_cast<int>(OtaTransfer::minimumImageSize) ||
+      static_cast<size_t>(length) > otaPartitionCapacity()) {
+    sendOtaError(500, "Invalid firmware size");
+    return;
+  }
+  if (!Update.begin(length, U_FLASH)) {
+    sendOtaError(500, Update.errorString());
     return;
   }
 
   extern DisplayService displayService;
-  bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
+  const bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
   displayService.showOLEDStatus({"\n", ru ? "Обновление OTA..." : "OTA Updating...", "\n", ru ? "Не отключайте" : "Do not unplug"}, true);
 
-  WiFi.setSleep(false);
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setHandshakeTimeout(15);
-  client.setTimeout(30);
-  HTTPClient http;
-  http.setReuse(false);
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.setUserAgent("Tinytosh-OTA");
-  http.setConnectTimeout(10000);
-  http.setTimeout(30000);
-  if (!http.begin(client, url)) {
-    server.send(500, "application/json", "{\"ok\":false,\"error\":\"HTTP begin failed\"}");
-    return;
-  }
-  int code = http.GET();
-  if (code != HTTP_CODE_OK) {
-    String err = "{\"ok\":false,\"error\":\"HTTP " + String(code) + " (" + http.errorToString(code) + ")\"}";
-    http.end();
-    server.send(500, "application/json", err);
-    return;
-  }
-  int contentLen = http.getSize();
-  if (contentLen <= 0 || !Update.begin((size_t)contentLen, U_FLASH)) {
-    String err = "{\"ok\":false,\"error\":\"" + String(Update.errorString()) + "\"}";
-    http.end();
-    server.send(500, "application/json", err);
-    return;
-  }
-  WiFiClient* stream = http.getStreamPtr();
-  uint8_t buf[2048];
-  size_t written = 0;
-  unsigned long lastDataMs = millis();
-  while (written < (size_t)contentLen) {
-    size_t avail = stream->available();
-    if (avail > 0) {
-      size_t toRead = avail < sizeof(buf) ? avail : sizeof(buf);
-      int n = stream->readBytes(buf, toRead);
-      if (n > 0) {
-        if (Update.write(buf, (size_t)n) != (size_t)n) break;
-        written += (size_t)n;
-        lastDataMs = millis();
-      }
-    } else {
-      if (!http.connected() || (millis() - lastDataMs > 30000)) break;
-      delay(2);
-    }
-    yield();
-  }
+  const char* error = readOtaBody(http, length, 30000, [](uint8_t* buffer, size_t, size_t bytes) {
+    return Update.write(buffer, bytes) == bytes;
+  });
   http.end();
-  if (written != (size_t)contentLen || !Update.end(true)) {
-    String err = "{\"ok\":false,\"error\":\"" + String(Update.errorString()) + "\"}";
-    Update.abort();
-    server.send(500, "application/json", err);
+  if (error) {
+    if (Update.isRunning()) Update.abort();
+    sendOtaError(500, error);
     return;
   }
-  displayService.showOLEDStatus({"\n", ru ? "Обновлено!" : "Updated!", "\n", ru ? "Перезагрузка..." : "Rebooting..."}, true);
-  server.send(HTTP_OK, "application/json", "{\"ok\":true}");
-  delay(600);
-  ESP.restart();
+  if (!Update.end()) {
+    const char* error = Update.errorString();
+    if (Update.isRunning()) Update.abort();
+    sendOtaError(500, error);
+    return;
+  }
+  finishOtaAndReboot();
+}
+
+void WebServerService::startOtaUpload(size_t expectedSize, bool allowUnknownSize) {
+  extern DataSyncService dataSyncService;
+  if (dataSyncService.isSyncRunning()) {
+    failOtaUpload("Background sync in progress, try again shortly");
+    return;
+  }
+  dataSyncService.setOtaActive(true);
+  if ((!allowUnknownSize && expectedSize == 0) || !otaUpload.begin(expectedSize, otaPartitionCapacity())) {
+    failOtaUpload("Invalid firmware size or multiple files");
+    return;
+  }
+  if (!Update.begin(otaUpload.hasKnownSize() ? expectedSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+    failOtaUpload(Update.errorString());
+    return;
+  }
+
+  otaUploadStarted = millis();
+  extern DisplayService displayService;
+  const bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
+  displayService.showOLEDStatus({"\n", ru ? "Обновление OTA..." : "OTA Updating...", "\n", ru ? "Не отключайте" : "Do not unplug"}, true);
+}
+
+void WebServerService::writeOtaUpload(uint8_t* data, size_t bytes) {
+  if (!otaUpload.receiving()) return;
+  if (millis() - otaUploadStarted >= otaTransferTimeoutMs) {
+    failOtaUpload("Timed out receiving firmware");
+    sendOtaError(HTTP_BAD_REQUEST, otaUploadError);
+    server.client().flush();
+    server.client().stop();
+    return;
+  }
+  if (!otaUpload.accept(bytes)) {
+    failOtaUpload("Firmware exceeds expected size");
+    sendOtaError(HTTP_BAD_REQUEST, otaUploadError);
+    server.client().flush();
+    server.client().stop();
+    return;
+  }
+  if (Update.write(data, bytes) != bytes) {
+    failOtaUpload(Update.errorString());
+    sendOtaError(HTTP_BAD_REQUEST, otaUploadError);
+    server.client().flush();
+    server.client().stop();
+  }
+  yield();
+}
+
+void WebServerService::finishOtaUploadInput() {
+  if (otaUpload.receiving() && !otaUpload.finishInput()) failOtaUpload("Incomplete firmware");
+}
+
+void WebServerService::failOtaUpload(const char* error) {
+  extern DataSyncService dataSyncService;
+  dataSyncService.setOtaActive(false);
+  otaUpload.cancel();
+  if (!otaUploadError) otaUploadError = error;
+  if (Update.isRunning()) Update.abort();
 }
 
 void WebServerService::handleOtaUploadChunk() {
-  HTTPUpload& upload = server.upload();
-  extern DisplayService displayService;
-  bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
-  if (upload.status == UPLOAD_FILE_START) {
-    WiFi.setSleep(false);
-    displayService.showOLEDStatus({"\n", ru ? "Обновление OTA..." : "OTA Updating...", "\n", ru ? "Не отключайте" : "Do not unplug"}, true);
-    size_t expectedSize = server.hasArg("size") ? (size_t)server.arg("size").toInt() : UPDATE_SIZE_UNKNOWN;
-    if (!Update.begin(expectedSize > 0 ? expectedSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
-      Serial.printf("OTA Upload begin failed: %s\n", Update.errorString());
-    }
-  } else if (upload.status == UPLOAD_FILE_WRITE) {
-    if (Update.isRunning()) {
-      if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
-        Serial.printf("OTA Upload write failed: %s\n", Update.errorString());
+  if (server.hasRaw()) {
+    HTTPRaw& raw = server.raw();
+    switch (raw.status) {
+      case RAW_START: {
+        const int length = server.clientContentLength();
+        if (!isAllowedOrigin(server)) {
+          failOtaUpload("Forbidden origin");
+          sendOtaError(HTTP_FORBIDDEN, otaUploadError);
+          server.client().flush();
+          if (length > 0) server.client().stop();
+        } else if (length < 0 || static_cast<size_t>(length) > otaPartitionCapacity()) {
+          failOtaUpload("Invalid firmware size");
+          sendOtaError(HTTP_BAD_REQUEST, otaUploadError);
+          server.client().flush();
+          server.client().stop();
+        } else if (server.header("Content-Type") != "application/octet-stream") {
+          failOtaUpload("Expected application/octet-stream");
+          sendOtaError(HTTP_BAD_REQUEST, otaUploadError);
+          server.client().flush();
+          if (length > 0) server.client().stop();
+        } else {
+          startOtaUpload(length, false);
+          if (!otaUpload.receiving()) {
+            sendOtaError(HTTP_BAD_REQUEST, otaUploadError ? otaUploadError : "Invalid firmware upload");
+            server.client().flush();
+            if (length > 0) server.client().stop();
+          }
+        }
+        break;
       }
+      case RAW_WRITE: writeOtaUpload(raw.buf, raw.currentSize); break;
+      case RAW_END: finishOtaUploadInput(); break;
+      case RAW_ABORTED: failOtaUpload("Upload interrupted"); break;
     }
-    yield();
-  } else if (upload.status == UPLOAD_FILE_END) {
-    if (Update.isRunning()) {
-      Update.end(true);
+    return;
+  }
+  if (!server.hasUpload()) return;
+
+  HTTPUpload& upload = server.upload();
+  switch (upload.status) {
+    case UPLOAD_FILE_START: {
+      if (!isAllowedOrigin(server)) {
+        failOtaUpload("Forbidden origin");
+        sendOtaError(HTTP_FORBIDDEN, otaUploadError);
+        server.client().flush();
+        server.client().stop();
+        break;
+      }
+      const bool hasSize = server.hasArg("size");
+      const size_t expectedSize = hasSize
+        ? OtaTransfer::parseSize(server.arg("size").c_str(), otaPartitionCapacity()) : 0;
+      startOtaUpload(expectedSize, !hasSize);
+      if (!otaUpload.receiving()) {
+        sendOtaError(HTTP_BAD_REQUEST, otaUploadError ? otaUploadError : "Invalid firmware upload");
+        server.client().flush();
+        server.client().stop();
+      }
+      break;
     }
-  } else if (upload.status == UPLOAD_FILE_ABORTED) {
-    Update.abort();
+    case UPLOAD_FILE_WRITE: writeOtaUpload(upload.buf, upload.currentSize); break;
+    case UPLOAD_FILE_END: finishOtaUploadInput(); break;
+    case UPLOAD_FILE_ABORTED: failOtaUpload("Upload interrupted"); break;
   }
 }
 
 void WebServerService::handleOtaUploadDone() {
-  if (Update.hasError() || !Update.isFinished()) {
-    String err = "{\"ok\":false,\"error\":\"" + String(Update.errorString()) + "\"}";
-    server.send(500, "application/json", err);
+  extern DataSyncService dataSyncService;
+  if (otaErrorSent) {
+    dataSyncService.setOtaActive(false);
     return;
   }
+  if (!otaUpload.ready()) {
+    dataSyncService.setOtaActive(false);
+    sendOtaError(HTTP_BAD_REQUEST, otaUploadError ? otaUploadError : "Firmware file required");
+    return;
+  }
+  if (!Update.end(!otaUpload.hasKnownSize())) {
+    dataSyncService.setOtaActive(false);
+    sendOtaError(500, Update.errorString());
+    return;
+  }
+  finishOtaAndReboot();
+}
+
+void WebServerService::finishOtaAndReboot() {
   extern DisplayService displayService;
-  bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
+  const bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
   displayService.showOLEDStatus({"\n", ru ? "Обновлено!" : "Updated!", "\n", ru ? "Перезагрузка..." : "Rebooting..."}, true);
   server.send(HTTP_OK, "application/json", "{\"ok\":true}");
   delay(600);
@@ -1663,12 +2055,25 @@ void WebServerService::handleConfigExport() {
   }
   String filename = (safeId.length() > 0 ? safeId : String("tinytosh")) + "-config.json";
   String json = JsonSerializer::buildConfigJson(state->config);
+  if (json.length() == 0) {
+    server.send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to serialize config\"}");
+    return;
+  }
   server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
   server.sendHeader("Cache-Control", "no-store");
   server.send(HTTP_OK, "application/json; charset=utf-8", json);
 }
 
 void WebServerService::handleConfigImport() {
+  if (!isAllowedOrigin(server)) {
+    server.send(HTTP_FORBIDDEN, "application/json", "{\"ok\":false,\"error\":\"Forbidden origin\"}");
+    return;
+  }
+  extern DataSyncService dataSyncService;
+  if (otaUpload.receiving() || dataSyncService.isSyncRunning()) {
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"Device busy (OTA or background sync in progress)\"}");
+    return;
+  }
   if (!server.hasArg("plain")) {
     server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Body not received\"}");
     return;
@@ -1679,7 +2084,7 @@ void WebServerService::handleConfigImport() {
     return;
   }
 
-  DynamicJsonDocument doc(5120);
+  DynamicJsonDocument doc(8192);
   DeserializationError err = deserializeJson(doc, body);
   if (err || !doc.is<JsonObject>()) {
     server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
@@ -1687,11 +2092,8 @@ void WebServerService::handleConfigImport() {
   }
 
   JsonObject cfgObj = doc.as<JsonObject>();
-  String payload = body;
   if (doc.containsKey("config") && doc["config"].is<JsonObject>()) {
     cfgObj = doc["config"].as<JsonObject>();
-    payload = "";
-    serializeJson(cfgObj, payload);
   }
 
   static const char* kSections[] = {
@@ -1711,13 +2113,19 @@ void WebServerService::handleConfigImport() {
     return;
   }
 
-  if (!JsonSerializer::parseConfig(payload.c_str(), *state)) {
+  Config prevConfig = state->config;
+  if (!JsonSerializer::parseConfigObject(cfgObj, *state)) {
+    state->config = prevConfig;
     server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Failed to parse config\"}");
     return;
   }
 
   extern ConfigManager configManager;
-  configManager.saveConfig(state->config);
+  if (!configManager.saveConfig(state->config)) {
+    state->config = prevConfig;
+    server.send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to save config to NVS\"}");
+    return;
+  }
 
   extern DisplayService displayService;
   bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
@@ -1729,17 +2137,29 @@ void WebServerService::handleConfigImport() {
 }
 
 void WebServerService::handleSave() {
+  if (!isAllowedOrigin(server)) {
+    server.send(HTTP_FORBIDDEN, "text/plain", "Forbidden origin");
+    return;
+  }
   if (!server.hasArg("plain")) {
     server.send(HTTP_BAD_REQUEST, "text/plain", "Body not received");
     return;
   }
   
   String body = server.arg("plain");
+  Config prevConfig = state->config;
   
   if (JsonSerializer::parseConfig(body.c_str(), *state)) {
+    extern ConfigManager configManager;
+    if (!configManager.saveConfig(state->config)) {
+      state->config = prevConfig;
+      server.send(500, "text/plain", "Failed to save config");
+      return;
+    }
     if (saveCallback) saveCallback();
     server.send(HTTP_OK, "text/plain", "Saved");
   } else {
+    state->config = prevConfig;
     server.send(HTTP_BAD_REQUEST, "text/plain", "Invalid JSON");
   }
 }

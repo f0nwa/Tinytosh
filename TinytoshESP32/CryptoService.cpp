@@ -28,18 +28,22 @@ bool CryptoService::fetchPrice(int id, CryptoData &data) {
 
         if (!error) {
             JsonObject obj = doc[0];
-            data.name = obj["name"].as<String>();
-            data.symbol = obj["symbol"].as<String>();
-            data.price_usd = obj["price_usd"].as<float>();
-            data.percent_change_24h = obj["percent_change_24h"].as<float>();
-            data.updated = true;
-            
-            Serial.printf("CryptoService: Success! %s (%s): $%.2f (24h Change: %.2f%%)\n", 
-                          data.name.c_str(), data.symbol.c_str(), 
-                          data.price_usd, data.percent_change_24h);
-                          
-            http.end();
-            return true;
+            if (!obj.isNull() && !obj["price_usd"].isNull() && !obj["symbol"].isNull()) {
+                data.name = obj["name"].isNull() ? obj["symbol"].as<String>() : obj["name"].as<String>();
+                data.symbol = obj["symbol"].as<String>();
+                data.price_usd = obj["price_usd"].as<float>();
+                data.percent_change_24h = obj["percent_change_24h"].isNull() ? 0.0f : obj["percent_change_24h"].as<float>();
+                data.updated = true;
+                
+                Serial.printf("CryptoService: Success! %s (%s): $%.2f (24h Change: %.2f%%)\n", 
+                              data.name.c_str(), data.symbol.c_str(), 
+                              data.price_usd, data.percent_change_24h);
+                              
+                http.end();
+                return true;
+            } else {
+                Serial.println("CryptoService: Missing required fields in CoinLore JSON.");
+            }
         } else {
             Serial.printf("CryptoService: JSON parsing failed: %s\n", error.c_str());
         }
