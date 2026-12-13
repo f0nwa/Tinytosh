@@ -81,12 +81,11 @@ jobs:
       - name: Stage static site artifact
         run: |
           set -euo pipefail
-          rm -rf _site
-          mkdir -p _site
-          cp index.html index.ru.html style.css script.js i18n.js manifest.json manifest-ru.json version.json Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin _site/
-          cp -r img _site/
-          touch _site/.nojekyll
-          ls -lh _site/
+          rm -rf dist-site
+          mkdir -p dist-site
+          cp index.html index.ru.html style.css script.js i18n.js manifest.json manifest-ru.json version.json Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin dist-site/
+          cp -r img dist-site/
+          ls -la dist-site/
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
@@ -94,7 +93,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: '_site'
+          path: './dist-site'
 
       - name: Deploy to GitHub Pages
         id: deployment
