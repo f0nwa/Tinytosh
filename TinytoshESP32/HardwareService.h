@@ -13,6 +13,9 @@ public:
     void begin(Config& config);
     void tick();
 
+    static bool isButtonPressed(const Config& config);
+    static bool detectRecoveryBootGesture(const Config& config);
+
     static bool isSafeGpioPin(int pin) {
         return (pin >= 0 && pin <= 10) || pin == 20 || pin == 21;
     }

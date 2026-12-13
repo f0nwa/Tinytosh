@@ -258,6 +258,9 @@ let currentDeviceId = "";
 let currentDeviceIp = "";
 let statusLockUntil = 0;
 let isLoggingPaused = true;
+let otaBusy = false;
+let otaGithubUrl = "";
+const MAX_OTA_FILE_BYTES = 2 * 1024 * 1024;
 
 // Functions
 function applyLiveTheme() {
@@ -434,6 +437,43 @@ async function updateStats() {
     } catch (e) { }
 }
 
+function setOtaBusy(busy) {
+    otaBusy = busy;
+    for (const id of [
+        "ota-check-btn", "ota-github-btn", "ota-upload-btn", "ota-file",
+        "cfg-import-btn", "cfg-export-btn", "cfg-import-file", "save-settings-btn"
+    ]) {
+        const el = document.getElementById(id);
+        if (el) el.disabled = busy;
+    }
+    document.querySelectorAll(".lang-btn").forEach((b) => { b.disabled = busy; });
+}
+
+function resetDeviceToolsUI(hideWrapper = true) {
+    otaGithubUrl = "";
+    setOtaBusy(false);
+    if (hideWrapper) {
+        const toolsWrap = document.getElementById("device-tools-wrapper");
+        if (toolsWrap) toolsWrap.classList.add("hidden");
+    }
+    const ghBtn = document.getElementById("ota-github-btn");
+    if (ghBtn) ghBtn.classList.add("hidden");
+    const progWrap = document.getElementById("ota-progress-wrap");
+    if (progWrap) progWrap.classList.add("hidden");
+    const progBar = document.getElementById("ota-progress-bar");
+    if (progBar) progBar.style.width = "0%";
+    const verEl = document.getElementById("ota-current-version");
+    if (verEl) verEl.innerText = "--";
+    const otaStatus = document.getElementById("ota-status");
+    if (otaStatus) otaStatus.innerText = "";
+    const backupStatus = document.getElementById("cfg-backup-status");
+    if (backupStatus) backupStatus.innerText = "";
+    const cfgFile = document.getElementById("cfg-import-file");
+    if (cfgFile) cfgFile.value = "";
+    const otaFile = document.getElementById("ota-file");
+    if (otaFile) otaFile.value = "";
+}
+
 function handleDisconnectUI() {
     isConfigLoaded = false;
     formDirty = false;
@@ -447,6 +487,7 @@ function handleDisconnectUI() {
         ph.classList.remove("hidden"); 
         ph.innerText = t("Device configuration will be displayed after connection is established."); 
     }
+    resetDeviceToolsUI(true);
     
     const logsPanel = document.getElementById("logs-panel");
     if (logsPanel) logsPanel.classList.add("hidden");
@@ -812,7 +853,7 @@ function updateLiveHeader() {
 
 async function fetchDeviceData() {
     const expectedConn = connectedTo;
-    if (!isConnected) return;
+    if (!isConnected || otaBusy) return;
     try {
         const jsonStr = await invoke("fetch_device_data");
         if (!isConnected || connectedTo !== expectedConn) return;
@@ -858,6 +899,12 @@ async function fetchDeviceData() {
         );
         if (deviceChangedUnderForm) {
             formDirty = false;
+            resetDeviceToolsUI(false);
+        }
+
+        if (d.status && d.status.general && d.status.general.fw_version) {
+            const verEl = document.getElementById("ota-current-version");
+            if (verEl) verEl.innerText = "v" + d.status.general.fw_version;
         }
 
         if (d.config !== undefined && (!formDirty || deviceChangedUnderForm)) {
@@ -866,8 +913,10 @@ async function fetchDeviceData() {
             formDeviceId = incomingDeviceId;
             isConfigLoaded = true;
             const wrap = document.getElementById("config-wrapper");
+            const toolsWrap = document.getElementById("device-tools-wrapper");
             const ph = document.getElementById("config-placeholder");
             if(wrap) wrap.classList.remove("hidden");
+            if(toolsWrap) toolsWrap.classList.remove("hidden");
             if(ph) ph.classList.add("hidden");
 
             setVal('theme_bg', c.theme.bg || "#000000");
@@ -1527,4 +1576,187 @@ window.addEventListener("DOMContentLoaded", () => {
     }
 
     applyUiLanguage(getSavedUiLanguage());
+    initBackupAndOtaControls();
 });
+
+function initBackupAndOtaControls() {
+    const cfgExpBtn = document.getElementById("cfg-export-btn");
+    const cfgImpBtn = document.getElementById("cfg-import-btn");
+    const cfgFile = document.getElementById("cfg-import-file");
+    const cfgStatus = document.getElementById("cfg-backup-status");
+
+    const otaCheckBtn = document.getElementById("ota-check-btn");
+    const otaGhBtn = document.getElementById("ota-github-btn");
+    const otaUpBtn = document.getElementById("ota-upload-btn");
+    const otaFile = document.getElementById("ota-file");
+    const otaStatus = document.getElementById("ota-status");
+    const otaVer = document.getElementById("ota-current-version");
+    const otaProgWrap = document.getElementById("ota-progress-wrap");
+    const otaProgBar = document.getElementById("ota-progress-bar");
+
+    if (window.__TAURI__?.event?.listen) {
+        window.__TAURI__.event.listen("ota-upload-progress", (event) => {
+            if (otaProgBar && typeof event.payload === "number") {
+                otaProgBar.style.width = Math.max(0, Math.min(100, event.payload)) + "%";
+            }
+        }).catch(() => {});
+    }
+
+    const expectedDev = () => formDeviceId || currentDeviceId || null;
+
+    if (cfgExpBtn) {
+        cfgExpBtn.addEventListener("click", async () => {
+            if (otaBusy) return;
+            cfgExpBtn.disabled = true;
+            if (cfgStatus) cfgStatus.innerText = t("Exporting settings...");
+            try {
+                const res = await invoke("export_device_config", { expectedDeviceId: expectedDev() });
+                const blob = new Blob([res.content], { type: "application/json;charset=utf-8" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = res.filename || "tinytosh-config.json";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+                if (cfgStatus) cfgStatus.innerText = t("Backup downloaded.");
+            } catch (err) {
+                if (cfgStatus) cfgStatus.innerText = t("Export failed: ") + t(String(err));
+            } finally {
+                cfgExpBtn.disabled = otaBusy;
+            }
+        });
+    }
+
+    if (cfgImpBtn) {
+        cfgImpBtn.addEventListener("click", async () => {
+            if (otaBusy) return;
+            if (!cfgFile || !cfgFile.files || !cfgFile.files[0]) {
+                if (cfgStatus) cfgStatus.innerText = t("Please select a .json file first.");
+                return;
+            }
+            cfgImpBtn.disabled = true;
+            if (cfgStatus) cfgStatus.innerText = t("Importing settings...");
+            try {
+                const txt = await cfgFile.files[0].text();
+                try {
+                    JSON.parse(txt);
+                } catch (_) {
+                    throw new Error(t("Invalid JSON file."));
+                }
+                const res = await invoke("import_device_config", {
+                    rawJson: txt,
+                    expectedDeviceId: expectedDev(),
+                });
+                formDirty = false;
+                if (res && res.rebooting) {
+                    if (cfgStatus) cfgStatus.innerText = t("Settings imported! Rebooting...");
+                    setTimeout(() => {
+                        cfgImpBtn.disabled = otaBusy;
+                        fetchDeviceData();
+                    }, 6000);
+                } else {
+                    if (cfgStatus) cfgStatus.innerText = t("Settings imported via USB!");
+                    cfgImpBtn.disabled = otaBusy;
+                    setTimeout(fetchDeviceData, 1500);
+                }
+            } catch (err) {
+                const msg = (err && err.message) ? err.message : String(err);
+                if (cfgStatus) cfgStatus.innerText = t("Import failed: ") + t(msg);
+                cfgImpBtn.disabled = otaBusy;
+            }
+        });
+    }
+
+    if (otaCheckBtn) {
+        otaCheckBtn.addEventListener("click", async () => {
+            if (otaBusy) return;
+            setOtaBusy(true);
+            otaGithubUrl = "";
+            if (otaGhBtn) otaGhBtn.classList.add("hidden");
+            if (otaStatus) otaStatus.innerText = t("Checking for updates...");
+            try {
+                const raw = await invoke("ota_check_updates", { expectedDeviceId: expectedDev() });
+                const info = JSON.parse(raw);
+                if (info.current && otaVer) {
+                    otaVer.innerText = "v" + info.current;
+                }
+                if (info.update_available) {
+                    const dispLang = document.getElementById("display_lang");
+                    otaGithubUrl = (dispLang && dispLang.value === "ru") ? info.ru_url : info.en_url;
+                }
+                if (otaGhBtn) otaGhBtn.classList.toggle("hidden", !otaGithubUrl);
+                if (otaStatus) {
+                    otaStatus.innerText = info.update_available
+                        ? t("New version available: ") + "v" + info.latest
+                        : t("Up to date: ") + "v" + info.current + " (" + t("latest") + ": v" + info.latest + ")";
+                }
+            } catch (err) {
+                if (otaStatus) otaStatus.innerText = t("Check failed: ") + t(String(err));
+            } finally {
+                setOtaBusy(false);
+            }
+        });
+    }
+
+    if (otaGhBtn) {
+        otaGhBtn.addEventListener("click", async () => {
+            if (otaBusy || !otaGithubUrl) return;
+            setOtaBusy(true);
+            if (otaStatus) otaStatus.innerText = t("Downloading & flashing via Wi-Fi... Do not unplug!");
+            try {
+                await invoke("ota_install_github", {
+                    url: otaGithubUrl,
+                    expectedDeviceId: expectedDev(),
+                });
+                otaGithubUrl = "";
+                otaGhBtn.classList.add("hidden");
+                if (otaStatus) otaStatus.innerText = t("Update complete! Rebooting...");
+                setTimeout(() => {
+                    setOtaBusy(false);
+                    fetchDeviceData();
+                }, 6000);
+            } catch (err) {
+                if (otaStatus) otaStatus.innerText = t("Update failed: ") + t(String(err));
+                setOtaBusy(false);
+            }
+        });
+    }
+
+    if (otaUpBtn) {
+        otaUpBtn.addEventListener("click", async () => {
+            if (otaBusy) return;
+            const file = otaFile && otaFile.files ? otaFile.files[0] : null;
+            if (!file || !file.size) {
+                if (otaStatus) otaStatus.innerText = t("Please select a .bin file first.");
+                return;
+            }
+            if (file.size > MAX_OTA_FILE_BYTES) {
+                if (otaStatus) otaStatus.innerText = t("The firmware file does not fit in the OTA partition.");
+                return;
+            }
+            setOtaBusy(true);
+            if (otaProgWrap) otaProgWrap.classList.remove("hidden");
+            if (otaProgBar) otaProgBar.style.width = "0%";
+            if (otaStatus) otaStatus.innerText = t("Uploading firmware...");
+            try {
+                const buf = await file.arrayBuffer();
+                const bytes = Array.from(new Uint8Array(buf));
+                await invoke("ota_upload_firmware", {
+                    firmwareBytes: bytes,
+                    expectedDeviceId: expectedDev(),
+                });
+                if (otaProgBar) otaProgBar.style.width = "100%";
+                if (otaStatus) otaStatus.innerText = t("Update complete! Rebooting...");
+                setTimeout(() => {
+                    setOtaBusy(false);
+                    fetchDeviceData();
+                }, 6000);
+            } catch (err) {
+                if (otaStatus) otaStatus.innerText = t("Update failed: ") + t(String(err));
+                setOtaBusy(false);
+            }
+        });
+    }
+}

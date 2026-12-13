@@ -51,7 +51,8 @@ document.addEventListener('DOMContentLoaded',function(){
     'Restart':'Перезагрузить',
     'Exit':'Выход',
     'Erase':'Сбросить',
-    'Update':'Обновить',
+    'Update':'Обновить прошивку (.bin)',
+    'Update Firmware':'Обновить прошивку',
     'Save':'Сохранить',
     'Refresh':'Обновить список',
     'Erase WiFi config':'Сбросить настройки Wi-Fi',
@@ -118,6 +119,8 @@ unsigned long lastScreenSwitch = 0;
 bool statusOverlayActive = false;
 unsigned long statusOverlayStartedAt = 0;
 bool wifiPortalActive = false;
+bool recoveryPortalMode = false;
+bool portalOverlayActive = false;
 bool webServerStarted = false;
 bool wifiEventRegistered = false;
 
@@ -125,6 +128,13 @@ bool wifiEventRegistered = false;
 
 void handleScreenNavigation(bool goToPrevious) {
   statusOverlayActive = false;
+  if (portalOverlayActive) {
+    portalOverlayActive = false;
+    displayService.jumpToFirstEnabledScreen(appState);
+    lastScreenSwitch = millis();
+    nightModeService.recordInteraction();
+    return;
+  }
   int activeAction = TimeService::getActiveNightAction(appState.config);
   bool wasScreenOff = nightModeService.wasScreenOff(activeAction);
 
@@ -275,6 +285,22 @@ void setup() {
   delay(3000);
 
   bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
+
+  // Check for manual recovery boot gesture (hold >= 1.5s then release)
+  if (HardwareService::isButtonPressed(appState.config)) {
+    displayService.showOLEDStatus({
+        "\n",
+        ru ? "Режим восст." : "Recovery Mode",
+        "\n",
+        ru ? "Держите 2с" : "Hold 2s",
+        ru ? "и отпустите" : "then release"
+    }, true);
+    if (HardwareService::detectRecoveryBootGesture(appState.config)) {
+      recoveryPortalMode = true;
+      Serial.println("Recovery Mode triggered via boot button gesture.");
+    }
+  }
+
   displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Starting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::ConfigLoaded, ru)}, true);
   bambuService.begin(&appState.config, &appState.bambu);
 
@@ -284,8 +310,26 @@ void setup() {
   }
   wifiManager.setConfigPortalBlocking(false);
   wifiManager.setConfigPortalTimeout(0);
-  wifiManager.setConnectTimeout(10);
-  wifiManager.setConnectRetries(2);
+  wifiManager.setConnectTimeout(15);
+  wifiManager.setConnectRetries(3);
+  wifiManager.setShowInfoUpdate(true);
+
+  if (recoveryPortalMode) {
+    static const char* recoveryMenu[] = {"wifi", "update", "info", "restart"};
+    wifiManager.setMenu(recoveryMenu, 4);
+    wifiManager.startConfigPortal(AP_SSID, AP_PASS);
+    wifiPortalActive = true;
+    displayService.showOLEDStatus({
+        ru ? "Режим восст." : "Recovery Mode",
+        "",
+        String("Wi-Fi: ") + AP_SSID,
+        String(ru ? "Пароль: " : "Pass: ") + AP_PASS,
+        "",
+        "http://192.168.4.1"
+    }, true);
+    Serial.println("Recovery AP started at http://192.168.4.1 (Wi-Fi setup + OTA /update).");
+    return;
+  }
 
   wifiManager.setAPCallback([](WiFiManager* m) {
     bool ruAp = DisplayI18n::isRussian(appState.config.display_lang.c_str());
@@ -296,11 +340,12 @@ void setup() {
 
   if (wifiManager.autoConnect(AP_SSID, AP_PASS)) {
     wifiPortalActive = false;
+    portalOverlayActive = false;
     startStaNetworking(true);
   } else {
     wifiPortalActive = true;
-    Serial.println("WiFi not connected; running non-blocking setup portal while local OLED/USB/button stay active.");
-    displayService.jumpToFirstEnabledScreen(appState);
+    portalOverlayActive = true;
+    Serial.println("WiFi not connected; showing Tinytosh_Setup portal on OLED while USB/button stay active.");
     lastScreenSwitch = millis();
   }
 }
@@ -326,6 +371,8 @@ void loop() {
     if (WiFi.status() == WL_CONNECTED) {
       wifiManager.stopConfigPortal();
       wifiPortalActive = false;
+      recoveryPortalMode = false;
+      portalOverlayActive = false;
       startStaNetworking(false);
     }
   }
@@ -365,6 +412,10 @@ void loop() {
     } else {
       Serial.println("SAVE_ACK:ERR");
     }
+  }
+
+  if (recoveryPortalMode || portalOverlayActive) {
+    return;
   }
 
   // 1. Night Latch Logic

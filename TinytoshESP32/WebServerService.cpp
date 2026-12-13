@@ -55,6 +55,22 @@ bool isSystemClockSynced() {
   return TimeService::tryGetLocalTime(now);
 }
 
+const esp_partition_t* findRollbackPartition() {
+  const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+  if (!other) return nullptr;
+  esp_app_desc_t desc;
+  if (esp_ota_get_partition_description(other, &desc) != ESP_OK) {
+    return nullptr;
+  }
+  esp_ota_img_states_t st = ESP_OTA_IMG_UNDEFINED;
+  if (esp_ota_get_state_partition(other, &st) == ESP_OK) {
+    if (st == ESP_OTA_IMG_INVALID || st == ESP_OTA_IMG_ABORTED) {
+      return nullptr;
+    }
+  }
+  return other;
+}
+
 String escapeHtml(const String& input) {
   String out;
   out.reserve(input.length() + 8);
@@ -161,6 +177,7 @@ void WebServerService::begin() {
   server.on("/ota/check", HTTP_GET, [this](){ this->handleOtaCheck(); });
   server.on("/ota/github", HTTP_POST, [this](){ this->handleOtaGithub(); });
   server.on("/ota/upload", HTTP_POST, [this](){ this->handleOtaUploadDone(); }, [this](){ this->handleOtaUploadChunk(); });
+  server.on("/ota/rollback", HTTP_POST, [this](){ this->handleOtaRollback(); });
   server.on("/config/export", HTTP_GET, [this](){ this->handleConfigExport(); });
   server.on("/config/import", HTTP_POST, [this](){ this->handleConfigImport(); });
   server.on("/save", HTTP_POST, [this](){ this->handleSave(); });
@@ -943,6 +960,10 @@ void WebServerService::handleRoot() {
   add("<input type='file' id='ota-file' accept='.bin' data-max-size='" + String(otaPartitionCapacity()) + "'>");
   add("<button type='button' id='ota-upload-btn'>⬆️ Upload & Flash Firmware</button>");
   add("<div id='ota-progress-wrap' class='hidden' style='margin-top:10px;background:var(--surface-active);border:1px solid var(--border-subtle);border-radius:6px;overflow:hidden;height:14px;'><div id='ota-progress-bar' style='height:100%;width:0%;background:var(--primary-main);transition:width 0.15s;'></div></div>");
+  if (findRollbackPartition() != nullptr) {
+    add("<hr>");
+    add("<button type='button' id='ota-rollback-btn' class='btn-secondary'>↩️ Rollback to Previous Firmware</button>");
+  }
   add("</div>");
   
   add("<script src='/i18n.js?v=" WEB_I18N_JS_VER "'></script><script>");
@@ -1564,6 +1585,7 @@ function setOtaBusy(busy) {
   otaBusy = busy;
   for (const control of [
     otaCheckBtn, otaGhBtn, otaUpBtn, otaFile,
+    document.getElementById('ota-rollback-btn'),
     document.getElementById('cfg-import-btn'),
     document.getElementById('cfg-export-btn'),
     document.getElementById('cfg-import-file'),
@@ -1669,6 +1691,22 @@ otaUpBtn.addEventListener('click', () => {
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
   xhr.send(file);
 });
+const otaRollbackBtn = document.getElementById('ota-rollback-btn');
+if (otaRollbackBtn) {
+  otaRollbackBtn.addEventListener('click', async () => {
+    if (otaBusy) return;
+    if (!confirm(otaText('Switch back to the previous firmware slot and reboot?'))) return;
+    setOtaBusy(true);
+    otaStatus.textContent = otaText('Switching firmware slot...');
+    try {
+      await fetchOta('/ota/rollback', { method: 'POST' }, 15000);
+      otaRebooting();
+    } catch (error) {
+      otaStatus.textContent = otaText('Rollback failed: ') + error.message;
+      setOtaBusy(false);
+    }
+  });
+}
 )ota";
   if (chunk.length() != 0) {
     server.sendContent(chunk);
@@ -2044,6 +2082,39 @@ void WebServerService::finishOtaAndReboot() {
   displayService.showOLEDStatus({"\n", ru ? "Обновлено!" : "Updated!", "\n", ru ? "Перезагрузка..." : "Rebooting..."}, true);
   server.send(HTTP_OK, "application/json", "{\"ok\":true}");
   delay(600);
+  ESP.restart();
+}
+
+void WebServerService::handleOtaRollback() {
+  if (!isAllowedOrigin(server)) {
+    sendOtaError(HTTP_FORBIDDEN, "Forbidden origin");
+    return;
+  }
+  extern DataSyncService dataSyncService;
+  if (otaUpload.receiving() || dataSyncService.isSyncRunning()) {
+    sendOtaError(503, "Device busy (OTA or background sync in progress)");
+    return;
+  }
+  const esp_partition_t* target = findRollbackPartition();
+  if (!target) {
+    sendOtaError(HTTP_BAD_REQUEST, "No valid previous firmware slot available");
+    return;
+  }
+  esp_err_t err = esp_ota_set_boot_partition(target);
+  if (err != ESP_OK) {
+    sendOtaError(500, "Failed to switch boot partition");
+    return;
+  }
+  extern DisplayService displayService;
+  bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
+  displayService.showOLEDStatus({
+      "\n",
+      ru ? "Откат прошивки..." : "Rolling back...",
+      "\n",
+      ru ? "Перезагрузка..." : "Rebooting..."
+  }, true);
+  server.send(HTTP_OK, "application/json", "{\"ok\":true}");
+  delay(500);
   ESP.restart();
 }
 

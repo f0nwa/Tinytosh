@@ -119,6 +119,18 @@ select {
 input[type='color'] { padding: 0; cursor: pointer; height: 45px; border: 2px solid var(--border-subtle); }
 input[type='color']::-webkit-color-swatch-wrapper { padding: 0; }
 input[type='color']::-webkit-color-swatch { border: none; }
+input[type='file'] {
+  display: block; width: 100%; padding: 10px 12px; margin: 8px 0;
+  background-color: var(--surface-active); color: var(--text-main); border: 1px solid var(--border-subtle);
+  font-family: var(--font-tech); font-size: 13px; cursor: pointer;
+}
+.ota-progress-wrap {
+  margin-top: 10px; background: var(--surface-active); border: 1px solid var(--border-subtle);
+  border-radius: 6px; overflow: hidden; height: 14px;
+}
+.ota-progress-bar {
+  height: 100%; width: 0%; background: var(--primary-main); transition: width 0.15s;
+}
 
 /* Checkboxes & Radios */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--primary-main); cursor: pointer; width: 18px; height: 18px; }

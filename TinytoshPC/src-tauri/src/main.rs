@@ -1,13 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::{Cursor, Read};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex; 
 use std::env; 
 use std::collections::HashMap;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent, MouseButton, MouseButtonState};
-use tauri::{Manager, WindowEvent, Size, LogicalSize}; 
+use tauri::{Emitter, Manager, WindowEvent, Size, LogicalSize}; 
 use sysinfo::{System, Disks, Networks}; 
 use serialport::{SerialPort, SerialPortType};
 use tauri_plugin_autostart::ManagerExt;
@@ -36,6 +38,11 @@ const ESPRESSIF_USB_VID: u16 = 0x303A;  // Skip auto-connecting to a device pair
 // Global Delays & Timeouts
 const FETCH_CONFIG_TIMEOUT_SEC: u64 = 5;    
 const SAVE_CONFIG_TIMEOUT_SEC: u64 = 15;    
+const CONFIG_IMPORT_TIMEOUT_SEC: u64 = 15;
+const OTA_CHECK_TIMEOUT_SEC: u64 = 70;
+const OTA_FLASH_TIMEOUT_SEC: u64 = 240;
+const MAX_CONFIG_IMPORT_BYTES: usize = 8192;
+const MAX_OTA_UPLOAD_BYTES: usize = 2_097_152;
 
 const SERIAL_BAUD_RATE: u32 = 115_200;      
 const SERIAL_TIMEOUT_MS: u64 = 100;         
@@ -64,7 +71,9 @@ struct AppState {
     port: Mutex<Option<Box<dyn SerialPort>>>,
     active_port_name: Mutex<String>,
     active_device_id: Mutex<String>,
+    active_device_ip: Mutex<String>,
     connection_id: Mutex<u64>,
+    ota_busy: AtomicBool,
     manual_disconnect: Mutex<bool>,
     status_msg: Mutex<String>, 
     discovered_wifi: Mutex<HashMap<String, String>>,
@@ -103,6 +112,186 @@ fn extract_device_id_from_json(json_str: &str) -> Option<String> {
     }
 }
 
+fn extract_ip_from_json(json_str: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(json_str).ok()?;
+    let ip = val.get("config")?.get("network")?.get("ip_address")?.as_str()?;
+    let trimmed = ip.trim();
+    if trimmed.is_empty() || trimmed == "0.0.0.0" || trimmed == "--" {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn sanitize_backup_filename(device_id: &str) -> String {
+    let safe: String = device_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let prefix = if safe.is_empty() { "tinytosh" } else { &safe };
+    format!("{}-config.json", prefix)
+}
+
+fn extract_config_for_backup(json_str: &str) -> Result<String, String> {
+    let val: serde_json::Value = serde_json::from_str(json_str)
+        .map_err(|_| "Invalid device config JSON".to_string())?;
+    let cfg = match val.get("config") {
+        Some(c) if c.is_object() => c,
+        _ if val.is_object() => &val,
+        _ => return Err("Device config is unavailable".to_string()),
+    };
+    serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())
+}
+
+fn validate_import_config_json(raw_json: &str) -> Result<String, String> {
+    let trimmed = raw_json.trim();
+    if trimmed.len() < 2 || trimmed.len() > MAX_CONFIG_IMPORT_BYTES {
+        return Err("Invalid file size".to_string());
+    }
+    let val: serde_json::Value = serde_json::from_str(trimmed)
+        .map_err(|_| "Invalid JSON".to_string())?;
+    let root = val.as_object().ok_or_else(|| "Invalid JSON".to_string())?;
+    let cfg_obj = match root.get("config").and_then(|v| v.as_object()) {
+        Some(inner) => inner,
+        None => root,
+    };
+
+    const KNOWN_SECTIONS: &[&str] = &[
+        "hardware", "general", "theme", "night", "screens", "calendar",
+        "weather", "aqi", "daylight", "moon", "iss", "flight",
+        "population", "stocks", "crypto", "currency", "printer",
+    ];
+    let has_known_section = KNOWN_SECTIONS
+        .iter()
+        .any(|sec| cfg_obj.get(*sec).map(|v| v.is_object()).unwrap_or(false));
+    if !has_known_section {
+        return Err("Not a Tinytosh config file".to_string());
+    }
+
+    serde_json::to_string(cfg_obj).map_err(|e| e.to_string())
+}
+
+fn ureq_response_to_body(res: Result<ureq::Response, ureq::Error>) -> Result<(u16, String), String> {
+    match res {
+        Ok(resp) => {
+            let status = resp.status();
+            let body = resp.into_string().map_err(|e| e.to_string())?;
+            Ok((status, body))
+        }
+        Err(ureq::Error::Status(status, resp)) => {
+            let body = resp.into_string().unwrap_or_default();
+            Ok((status, body))
+        }
+        Err(ureq::Error::Transport(err)) => Err(err.to_string()),
+    }
+}
+
+fn parse_ota_json_response(status: u16, body: &str) -> Result<serde_json::Value, String> {
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    if let Some(ref val) = parsed {
+        if let Some(err_msg) = val.get("error").and_then(|v| v.as_str()) {
+            if !err_msg.trim().is_empty() {
+                return Err(err_msg.to_string());
+            }
+        }
+        if status >= 200 && status < 300 {
+            if val.get("ok").and_then(|v| v.as_bool()) == Some(false) {
+                return Err(format!("HTTP {}", status));
+            }
+            return Ok(val.clone());
+        }
+    }
+    Err(format!("HTTP {}", status))
+}
+
+fn resolve_device_http_ip(state: &AppState) -> Option<String> {
+    let target_ip = state.target_wifi_ip.lock().unwrap().trim().to_string();
+    if !target_ip.is_empty() && target_ip != "0.0.0.0" && target_ip != "--" {
+        return Some(target_ip);
+    }
+    let active_ip = state.active_device_ip.lock().unwrap().trim().to_string();
+    if !active_ip.is_empty() && active_ip != "0.0.0.0" && active_ip != "--" {
+        return Some(active_ip);
+    }
+    let dev_id = state.active_device_id.lock().unwrap().trim().to_lowercase();
+    if !dev_id.is_empty() {
+        let wifi = state.discovered_wifi.lock().unwrap();
+        if let Some((ip, _)) = wifi.iter().find(|(_, name)| name.trim().eq_ignore_ascii_case(&dev_id)) {
+            if !ip.trim().is_empty() {
+                return Some(ip.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn verify_expected_device(state: &AppState, expected_device_id: &Option<String>) -> Result<(), String> {
+    if let Some(expected_raw) = expected_device_id {
+        let expected = expected_raw.trim().to_lowercase();
+        let current = state.active_device_id.lock().unwrap().clone();
+        if !expected.is_empty() && (current.is_empty() || current != expected) {
+            return Err(format!("Connected device changed ({} -> {})", expected, current));
+        }
+    }
+    Ok(())
+}
+
+struct OtaBusyGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl<'a> OtaBusyGuard<'a> {
+    fn acquire(flag: &'a AtomicBool) -> Result<Self, String> {
+        if flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+            return Err("Another OTA operation is already in progress".to_string());
+        }
+        Ok(Self { flag })
+    }
+}
+
+impl Drop for OtaBusyGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
+struct ProgressReader {
+    inner: Cursor<Vec<u8>>,
+    total: usize,
+    sent: usize,
+    last_percent: u8,
+    app: tauri::AppHandle,
+}
+
+impl ProgressReader {
+    fn new(data: Vec<u8>, app: tauri::AppHandle) -> Self {
+        let total = data.len();
+        Self {
+            inner: Cursor::new(data),
+            total,
+            sent: 0,
+            last_percent: 0,
+            app,
+        }
+    }
+}
+
+impl Read for ProgressReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let max_chunk = buf.len().min(8192);
+        let n = self.inner.read(&mut buf[..max_chunk])?;
+        if n > 0 && self.total > 0 {
+            self.sent = self.sent.saturating_add(n);
+            let percent = ((self.sent.saturating_mul(100)) / self.total).min(100) as u8;
+            if percent != self.last_percent {
+                self.last_percent = percent;
+                let _ = self.app.emit("ota-upload-progress", percent);
+            }
+        }
+        Ok(n)
+    }
+}
+
 fn should_auto_switch_to_usb(wifi_device_id: &str, usb_device_id: Option<&str>) -> bool {
     let wifi_id = wifi_device_id.trim();
     if wifi_id.is_empty() {
@@ -136,6 +325,7 @@ fn reset_connection_session(state: &AppState) -> u64 {
     state.latest_config.lock().unwrap().clear();
     *state.latest_save_ack.lock().unwrap() = None;
     *state.active_device_id.lock().unwrap() = String::new();
+    *state.active_device_ip.lock().unwrap() = String::new();
     next_id
 }
 
@@ -174,6 +364,18 @@ struct PortStatus {
     connected: Option<String>,
     status_text: String,
     target_ip: String,
+}
+
+#[derive(serde::Serialize)]
+struct ExportConfigResult {
+    filename: String,
+    content: String,
+}
+
+#[derive(serde::Serialize)]
+struct ImportConfigResult {
+    rebooting: bool,
+    via: String,
 }
 
 // Commands
@@ -289,6 +491,9 @@ async fn fetch_device_data(app: tauri::AppHandle) -> Result<String, String> {
                     }
                     if let Some(dev_id) = extract_device_id_from_json(&body) {
                         *state.active_device_id.lock().unwrap() = dev_id;
+                    }
+                    if let Some(dev_ip) = extract_ip_from_json(&body) {
+                        *state.active_device_ip.lock().unwrap() = dev_ip;
                     }
                     Ok(body)
                 }
@@ -417,6 +622,246 @@ async fn save_device_settings(
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn export_device_config(
+    app: tauri::AppHandle,
+    expected_device_id: Option<String>,
+) -> Result<ExportConfigResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let active = state.active_port_name.lock().unwrap().clone();
+        if active.is_empty() {
+            return Err("Not connected".into());
+        }
+        verify_expected_device(&state, &expected_device_id)?;
+
+        let dev_id = state.active_device_id.lock().unwrap().clone();
+        let filename = sanitize_backup_filename(&dev_id);
+
+        if let Some(ip) = resolve_device_http_ip(&state) {
+            let url = format!("http://{}/config/export", ip);
+            let agent = ureq::builder()
+                .timeout(Duration::from_secs(FETCH_CONFIG_TIMEOUT_SEC))
+                .build();
+            if let Ok((status, body)) = ureq_response_to_body(agent.get(&url).call()) {
+                if status >= 200 && status < 300 && !body.trim().is_empty() {
+                    return Ok(ExportConfigResult { filename, content: body });
+                }
+            }
+        }
+
+        let latest = state.latest_config.lock().unwrap().clone();
+        if !latest.is_empty() {
+            let content = extract_config_for_backup(&latest)?;
+            return Ok(ExportConfigResult { filename, content });
+        }
+
+        Err("Device config is not loaded yet".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn import_device_config(
+    app: tauri::AppHandle,
+    raw_json: String,
+    expected_device_id: Option<String>,
+) -> Result<ImportConfigResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn_id = *state.connection_id.lock().unwrap();
+        let active = state.active_port_name.lock().unwrap().clone();
+        if active.is_empty() {
+            return Err("Not connected".into());
+        }
+        verify_expected_device(&state, &expected_device_id)?;
+        let validated_cfg = validate_import_config_json(&raw_json)?;
+
+        if *state.connection_id.lock().unwrap() != conn_id {
+            return Err("Connection changed".into());
+        }
+
+        if let Some(ip) = resolve_device_http_ip(&state) {
+            let url = format!("http://{}/config/import", ip);
+            let agent = ureq::builder()
+                .timeout(Duration::from_secs(CONFIG_IMPORT_TIMEOUT_SEC))
+                .build();
+            let (status, body) = ureq_response_to_body(
+                agent
+                    .post(&url)
+                    .set("Content-Type", "application/json")
+                    .set("Connection", "close")
+                    .send_string(&validated_cfg),
+            )?;
+            parse_ota_json_response(status, &body)?;
+            return Ok(ImportConfigResult {
+                rebooting: true,
+                via: "http".to_string(),
+            });
+        }
+
+        if active.starts_with("Serial:") {
+            let cmd_payload = format!("SAVE_CFG:{}\n", validated_cfg);
+            *state.latest_save_ack.lock().unwrap() = None;
+            state.command_queue.lock().unwrap().push(QueuedCommand {
+                connection_id: conn_id,
+                port_name: active.clone(),
+                payload: cmd_payload.clone(),
+            });
+
+            let max_wait_steps = (SAVE_CONFIG_TIMEOUT_SEC * 1000) / 50;
+            for _ in 0..max_wait_steps {
+                if *state.connection_id.lock().unwrap() != conn_id
+                    || *state.active_port_name.lock().unwrap() != active
+                {
+                    return Err("Connection changed".into());
+                }
+                if let Some(ack) = state.latest_save_ack.lock().unwrap().take() {
+                    if ack.eq_ignore_ascii_case("OK") {
+                        return Ok(ImportConfigResult {
+                            rebooting: false,
+                            via: "usb".to_string(),
+                        });
+                    }
+                    return Err(format!("Device failed to save config ({})", ack));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+
+            let mut queue = state.command_queue.lock().unwrap();
+            let before_len = queue.len();
+            queue.retain(|cmd| {
+                !(cmd.connection_id == conn_id && cmd.port_name == active && cmd.payload == cmd_payload)
+            });
+            if queue.len() < before_len {
+                return Err("Serial import timeout".into());
+            }
+            return Ok(ImportConfigResult {
+                rebooting: false,
+                via: "usb".to_string(),
+            });
+        }
+
+        Err("Device is not reachable over Wi-Fi".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn ota_check_updates(
+    app: tauri::AppHandle,
+    expected_device_id: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let active = state.active_port_name.lock().unwrap().clone();
+        if active.is_empty() {
+            return Err("Not connected".into());
+        }
+        verify_expected_device(&state, &expected_device_id)?;
+        let _guard = OtaBusyGuard::acquire(&state.ota_busy)?;
+
+        let ip = resolve_device_http_ip(&state)
+            .ok_or_else(|| "Device Wi-Fi IP is unavailable (connect Tinytosh to Wi-Fi for OTA)".to_string())?;
+        let url = format!("http://{}/ota/check", ip);
+        let agent = ureq::builder()
+            .timeout(Duration::from_secs(OTA_CHECK_TIMEOUT_SEC))
+            .build();
+        let (status, body) = ureq_response_to_body(
+            agent.get(&url).set("Connection", "close").call(),
+        )?;
+        let parsed = parse_ota_json_response(status, &body)?;
+        serde_json::to_string(&parsed).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn ota_install_github(
+    app: tauri::AppHandle,
+    url: String,
+    expected_device_id: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let active = state.active_port_name.lock().unwrap().clone();
+        if active.is_empty() {
+            return Err("Not connected".into());
+        }
+        verify_expected_device(&state, &expected_device_id)?;
+        let _guard = OtaBusyGuard::acquire(&state.ota_busy)?;
+
+        let ip = resolve_device_http_ip(&state)
+            .ok_or_else(|| "Device Wi-Fi IP is unavailable (connect Tinytosh to Wi-Fi for OTA)".to_string())?;
+        let endpoint = format!("http://{}/ota/github", ip);
+        let payload = serde_json::json!({ "url": url }).to_string();
+        let agent = ureq::builder()
+            .timeout(Duration::from_secs(OTA_FLASH_TIMEOUT_SEC))
+            .build();
+        let (status, body) = ureq_response_to_body(
+            agent
+                .post(&endpoint)
+                .set("Content-Type", "application/json")
+                .set("Connection", "close")
+                .send_string(&payload),
+        )?;
+        let parsed = parse_ota_json_response(status, &body)?;
+        serde_json::to_string(&parsed).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn ota_upload_firmware(
+    app: tauri::AppHandle,
+    firmware_bytes: Vec<u8>,
+    expected_device_id: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if firmware_bytes.is_empty() {
+            return Err("Please select a .bin file first.".into());
+        }
+        if firmware_bytes.len() > MAX_OTA_UPLOAD_BYTES {
+            return Err("The firmware file does not fit in the OTA partition.".into());
+        }
+
+        let state = app.state::<AppState>();
+        let active = state.active_port_name.lock().unwrap().clone();
+        if active.is_empty() {
+            return Err("Not connected".into());
+        }
+        verify_expected_device(&state, &expected_device_id)?;
+        let _guard = OtaBusyGuard::acquire(&state.ota_busy)?;
+
+        let ip = resolve_device_http_ip(&state)
+            .ok_or_else(|| "Device Wi-Fi IP is unavailable (connect Tinytosh to Wi-Fi for OTA)".to_string())?;
+        let endpoint = format!("http://{}/ota/upload", ip);
+        let content_len = firmware_bytes.len().to_string();
+        let reader = ProgressReader::new(firmware_bytes, app.clone());
+        let agent = ureq::builder()
+            .timeout(Duration::from_secs(OTA_FLASH_TIMEOUT_SEC))
+            .build();
+        let _ = app.emit("ota-upload-progress", 0u8);
+        let (status, body) = ureq_response_to_body(
+            agent
+                .post(&endpoint)
+                .set("Content-Type", "application/octet-stream")
+                .set("Content-Length", &content_len)
+                .set("Connection", "close")
+                .send(reader),
+        )?;
+        let parsed = parse_ota_json_response(status, &body)?;
+        let _ = app.emit("ota-upload-progress", 100u8);
+        serde_json::to_string(&parsed).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn find_usb_candidates() -> Vec<String> {
     let mut candidates = Vec::new();
     for p in serialport::available_ports().unwrap_or(vec![]) {
@@ -481,7 +926,9 @@ fn main() {
         port: Mutex::new(None),
         active_port_name: Mutex::new(String::new()),
         active_device_id: Mutex::new(String::new()),
+        active_device_ip: Mutex::new(String::new()),
         connection_id: Mutex::new(0),
+        ota_busy: AtomicBool::new(false),
         manual_disconnect: Mutex::new(false),
         status_msg: Mutex::new("Waiting for connection...".to_string()),
         discovered_wifi: Mutex::new(HashMap::new()),
@@ -511,7 +958,8 @@ fn main() {
         .manage(app_state) 
         .invoke_handler(tauri::generate_handler![
             get_stats, get_ports, toggle_connection, set_autostart, check_autostart,
-            fetch_device_data, save_device_settings, get_logs, toggle_logging, set_tray_language
+            fetch_device_data, save_device_settings, get_logs, toggle_logging, set_tray_language,
+            export_device_config, import_device_config, ota_check_updates, ota_install_github, ota_upload_firmware
         ])
         .setup(move |app| {
             let args: Vec<String> = env::args().collect();
@@ -1081,6 +1529,9 @@ fn main() {
                                             if let Some(dev_id) = extract_device_id_from_json(json_part) {
                                                 *state.active_device_id.lock().unwrap() = dev_id;
                                             }
+                                            if let Some(dev_ip) = extract_ip_from_json(json_part) {
+                                                *state.active_device_ip.lock().unwrap() = dev_ip;
+                                            }
                                         } else if let Some(ack) = parse_save_ack(&line) {
                                             *state.latest_save_ack.lock().unwrap() = Some(ack.to_string());
                                         } else if !line.is_empty() && log_enabled {
@@ -1104,6 +1555,12 @@ fn main() {
                         }
 
                         AppPhase::ConnectedWifi => {
+                            if state.ota_busy.load(Ordering::Relaxed) {
+                                test_ticks = 0;
+                                wifi_failures = 0;
+                                thread::sleep(Duration::from_millis(LOOP_INTERVAL_MS));
+                                continue;
+                            }
                             if test_ticks >= WIFI_THROTTLE_TICKS {
                                 let ip = state.target_wifi_ip.lock().unwrap().clone();
                                 let url = format!("http://{}/pc-stats", ip);
@@ -1191,8 +1648,11 @@ fn main() {
                                     next_connection_id(&state);
                                     state.command_queue.lock().unwrap().clear();
                                     state.serial_buffer.lock().unwrap().clear();
-                                    *state.latest_config.lock().unwrap() = json_payload;
+                                    *state.latest_config.lock().unwrap() = json_payload.clone();
                                     *state.active_device_id.lock().unwrap() = dev_id;
+                                    if let Some(dev_ip) = extract_ip_from_json(&json_payload) {
+                                        *state.active_device_ip.lock().unwrap() = dev_ip;
+                                    }
                                     *state.port.lock().unwrap() = Some(port);
                                     *state.target_wifi_ip.lock().unwrap() = String::new();
                                     *state.active_port_name.lock().unwrap() = format!("Serial: {}", port_name);
@@ -1289,5 +1749,41 @@ mod tests {
         assert_eq!(parse_save_ack("SAVE_ACK: ERR "), Some("ERR"));
         assert_eq!(parse_save_ack("SAVE_ACK:"), None);
         assert_eq!(parse_save_ack("SYS_UPDATE:{}"), None);
+    }
+
+    #[test]
+    fn test_extract_ip_and_backup_filename() {
+        let json = r#"{"config":{"network":{"device_id":"Tinytosh-A590","ip_address":"192.168.1.42"}}}"#;
+        assert_eq!(extract_ip_from_json(json), Some("192.168.1.42".to_string()));
+        assert_eq!(extract_ip_from_json(r#"{"config":{"network":{"ip_address":"0.0.0.0"}}}"#), None);
+        assert_eq!(sanitize_backup_filename("Tinytosh-A590/.."), "Tinytosh-A590-config.json");
+        assert_eq!(sanitize_backup_filename(""), "tinytosh-config.json");
+    }
+
+    #[test]
+    fn test_validate_import_config_json() {
+        let wrapped = r#"{"config":{"general":{"city":"Moscow"}}}"#;
+        let parsed = validate_import_config_json(wrapped).unwrap();
+        assert!(parsed.contains("\"Moscow\""));
+
+        let direct = r#"{"screens":{"auto_cycle":1}}"#;
+        assert!(validate_import_config_json(direct).is_ok());
+
+        assert!(validate_import_config_json(r#"{"foo":"bar"}"#).is_err());
+        assert!(validate_import_config_json("not json").is_err());
+    }
+
+    #[test]
+    fn test_parse_ota_json_response() {
+        assert!(parse_ota_json_response(200, r#"{"ok":true}"#).is_ok());
+        assert_eq!(
+            parse_ota_json_response(200, r#"{"ok":false,"error":"Clock not synced"}"#).unwrap_err(),
+            "Clock not synced"
+        );
+        assert_eq!(
+            parse_ota_json_response(503, r#"{"ok":false,"error":"Device busy"}"#).unwrap_err(),
+            "Device busy"
+        );
+        assert_eq!(parse_ota_json_response(500, "plain error").unwrap_err(), "HTTP 500");
     }
 }

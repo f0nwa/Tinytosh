@@ -641,6 +641,37 @@
           <button type="button" id="save-settings-btn" class="save-btn mb-20">💾 Save & Apply All Settings</button>
         </div>
       </form>
+
+      <div id="device-tools-wrapper" class="hidden">
+        <div class="panel mt-25" id="backup-panel">
+          <h3 class="panel-title">Backup &amp; Restore Settings</h3>
+          <p class="help-text mt-0">Save all Tinytosh settings to a JSON file on your computer or restore them after a clean USB flash.</p>
+          <button type="button" id="cfg-export-btn">⬇️ Export Settings (JSON)</button>
+          <hr>
+          <label class="mt-0" for="cfg-import-file">Restore from Backup (.json file):</label>
+          <input type="file" id="cfg-import-file" accept=".json,application/json">
+          <button type="button" id="cfg-import-btn">⬆️ Import Settings &amp; Reboot</button>
+          <div id="cfg-backup-status" class="help-text" style="margin-top: 10px;"></div>
+        </div>
+
+        <div class="panel mt-25" id="ota-panel">
+          <h3 class="panel-title">Firmware Update (OTA)</h3>
+          <p class="help-text mt-0">Current Version: <strong id="ota-current-version">--</strong></p>
+          <div class="dashboard-grid mt-0">
+            <button type="button" id="ota-check-btn">🔍 Check GitHub Updates</button>
+            <button type="button" id="ota-github-btn" class="hidden">⬇️ Install Update via Wi-Fi</button>
+          </div>
+          <div id="ota-status" class="help-text" style="margin-top: 10px;"></div>
+          <hr>
+          <label class="mt-0" for="ota-file">Manual Update (.bin file):</label>
+          <p class="help-text mt-0">Upload app-en.bin or app-ru.bin (not factory .bin) to update over Wi-Fi.</p>
+          <input type="file" id="ota-file" accept=".bin">
+          <button type="button" id="ota-upload-btn">⬆️ Upload &amp; Flash Firmware</button>
+          <div id="ota-progress-wrap" class="ota-progress-wrap hidden">
+            <div id="ota-progress-bar" class="ota-progress-bar"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </body>
 </html>

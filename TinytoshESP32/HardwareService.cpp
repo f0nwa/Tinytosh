@@ -56,3 +56,39 @@ void HardwareService::begin(Config& config) {
 void HardwareService::tick() {
     button.tick();
 }
+
+bool HardwareService::isButtonPressed(const Config& config) {
+    if (!isSafeGpioPin(config.button_pin)) return false;
+    int level = digitalRead(config.button_pin);
+    return (config.button_type == "switch") ? (level == LOW) : (level == HIGH);
+}
+
+bool HardwareService::detectRecoveryBootGesture(const Config& config) {
+    if (!isButtonPressed(config)) return false;
+
+    const unsigned long holdRequiredMs = 1500;
+    const unsigned long releaseWindowMs = 4000;
+    const unsigned long startMs = millis();
+
+    // Step 1: Must remain continuously pressed for holdRequiredMs
+    while (millis() - startMs < holdRequiredMs) {
+        if (!isButtonPressed(config)) {
+            return false;
+        }
+        delay(20);
+    }
+
+    // Step 2: Must be released within releaseWindowMs (guards against stuck/always-high input)
+    const unsigned long releaseStartMs = millis();
+    while (millis() - releaseStartMs < releaseWindowMs) {
+        if (!isButtonPressed(config)) {
+            delay(50);  // debounce
+            if (!isButtonPressed(config)) {
+                return true;
+            }
+        }
+        delay(20);
+    }
+
+    return false;
+}
