@@ -7,8 +7,23 @@
 > **The open-source, retro-styled desktop companion.** > Part smart display, part hardware monitor, 100% hackable.
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
+![Version](https://img.shields.io/badge/version-1.3.0-purple.svg)
 ![Platform](https://img.shields.io/badge/platform-ESP32--C3-green.svg)
 ![App](https://img.shields.io/badge/desktop_bridge-Rust_%7C_Tauri-orange.svg)
+
+> ℹ️ **Enhanced Fork Notice:** This repository (`f0nwa/Tinytosh`, **v1.3.0**) is an actively maintained fork of the original [Tinytosh](https://github.com/VladimirGitsarev/Tinytosh) project by **Uladzimir Hitsarau (`VladimirGitsarev`)**, branched from upstream firmware `v1.1.5` ([`0541236`](https://github.com/VladimirGitsarev/Tinytosh/commit/0541236e28a88302a4ba1bb4ab0535c27aba4aa7)). It keeps full hardware and case compatibility while adding EN/RU localization with Cyrillic OLED, dual-slot Wi-Fi OTA with rollback and emergency AP recovery, JSON config backup/restore, non-blocking reliability fixes, Flash/RAM optimizations, and automated CI builds. See the full [Fork Changelog](docs/CHANGELOG.md).
+
+---
+
+## ✨ What's New in This Fork (`v1.3.0`)
+
+- **🌐 Full EN / RU Localization:** Separate language settings for the Web Panel / `TinytoshPC` (including system tray and Wi-Fi setup portal) and the OLED display (Cyrillic rendering via `U8g2_for_Adafruit_GFX`), dedicated EN and RU default firmware builds, bilingual Web Installer (`index.html` + `site-ru.json` + translated `esp-web-tools` dialog), and EN/RU Wokwi simulator.
+- **🔄 Dual-Slot Wi-Fi OTA, Rollback & Recovery AP:** Custom [`partitions_ota.csv`](TinytoshESP32/partitions_ota.csv) (two 1.94 MB OTA slots), one-click GitHub Pages updates (TLS verification + SemVer check) and chunked manual `.bin` uploads from both the Web Panel and `TinytoshPC`. New firmware auto-validates after 5s (automatic rollback on boot failure), plus a manual **Rollback** button in the Web Panel and a **boot-time button recovery gesture** that opens an offline `Tinytosh_Setup` (`192.168.4.1`) AP for Wi-Fi reconfiguration or `.bin` upload from a phone.
+- **💾 JSON Config Backup & Restore:** Export and import your full device configuration as `.json` from the Web Panel or `TinytoshPC` (with USB fallback).
+- **🌍 Reliable Network Sources & Time:** Switched IP geolocation to `ipwho.is` (with retry) and Moon Info to `Sunrise-Sunset.org v2`, added 3 redundant NTP servers (`ru.pool.ntp.org`, `pool.ntp.org`, `time.cloudflare.com`), fixed POSIX timezones in `zones.cpp`, and added `INPUT_PULLDOWN` for TTP223 touch buttons.
+- **🛡️ Non-Blocking Architecture & Audit Fixes:** Non-blocking `WiFiManager` startup (OLED, button, and USB work even without a router), isolated background sync (`PendingBgJob` + `configGeneration`), dedicated `BambuWorker` background task, NVS backup (`cfg_prev`) with auto-recovery, `6144` B non-blocking USB buffer with `SAVE_ACK`, data freshness tracking (`age_sec` + stale flight hiding), smart `WiFi.setSleep` (off during day, on in Night Mode), and fixes for upstream firmware/PC Bridge bugs (radar array bounds & antimeridian ±180°, daylight date & `tzid` encoding, UTF-8 handling, USB device-ID isolation).
+- **⚡ Flash & Performance Optimizations:** Build-time gzip compression for all Web Panel static assets (`style.css`, `i18n.js`, `app.js`), OLED unchanged-frame skipping (`flushDisplay`), lightweight `GET /status` polling, and `-D CORE_DEBUG_LEVEL=0` (~120 KB Flash saved; `firmware.bin` fits at **83.8%** of an OTA slot).
+- **🧪 Automated Testing & Unified `1.3.0` Releases:** 7 C++ host tests (`tests/`), Rust unit tests (`cargo test --locked`), unified SemVer `1.3.0` across firmware, `TinytoshPC`, and manifests, plus GitHub Actions workflows for EN/RU binaries, desktop releases, and GitHub Pages.
 
 ---
 
@@ -105,11 +120,13 @@ platform = https://github.com/pioarduino/platform-espressif32/releases/download/
 board = esp32-c3-devkitm-1
 framework = arduino
 monitor_speed = 115200
-board_build.partitions = huge_app.csv
-build_src_filter = +<*> -<build/> -<.pio/>
+board_build.partitions = partitions_ota.csv
+extra_scripts = pre:scripts/compress_web_assets.py
+build_src_filter = +<*> -<build/> -<.pio/> -<scripts/> -<web/>
 build_flags =
     -D ARDUINO_USB_MODE=1
     -D ARDUINO_USB_CDC_ON_BOOT=1
+    -D CORE_DEBUG_LEVEL=0
 lib_deps =
     https://github.com/tzapu/WiFiManager.git
     bblanchon/ArduinoJson @ ^6.21.0
@@ -119,6 +136,12 @@ lib_deps =
     olikraus/U8g2_for_Adafruit_GFX @ ^1.8.0
     mathertel/OneButton @ ^2.5.0
     knolleary/PubSubClient @ ^2.8
+
+[env:esp32-c3-supermini-ru]
+extends = env:esp32-c3-supermini
+build_flags =
+    ${env:esp32-c3-supermini.build_flags}
+    -D TINYTOSH_DEFAULT_LANG=\"ru\"
 ```
 
 **Option B: Arduino IDE** If you prefer the Arduino IDE, you must install the external libraries manually via the Library Manager (`Sketch` -> `Include Library` -> `Manage Libraries...`).:
@@ -229,9 +252,20 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 ## 📅 Changelog
 
-[Fork changelog (Russian)](docs/CHANGELOG.md)
+Full detailed history of fork changes: [docs/CHANGELOG.md](docs/CHANGELOG.md) (Russian).
 
-### Upstream releases
+### Fork releases (`f0nwa/Tinytosh`)
+
+| Version | Date | Key Changes |
+| :--- | :--- | :--- |
+| **v1.3.0** | *Dec 2026* | 🏷️ Unified SemVer **`1.3.0`** across firmware, `TinytoshPC`, and Web Installer with CI version checks. 🌐 Consolidated Web Installer into a single `index.html` + `site-ru.json` (no page reload on EN/RU switch), removed legacy root `Tinytosh.bin`, pointed simulator links to local `TinytoshSimulator`, enabled `WiFi.setSleep(true)` in Night Mode, added SemVer prerelease support in `OtaVersion.h`, and fixed `RU → EN` dynamic strings in `TinytoshPC`. Confirmed online OTA to `1.3.0` and rollback on hardware. |
+| **v1.1.5-ru.8** *(PC `1.2.10`)* | *Dec 2026* | ⚡ Flash & performance pass (~98 KB saved): skipped unchanged OLED frames (`flushDisplay`), split lightweight `GET /status` from full `/update`, gzip-compressed `WebAppJs.h`, and set `-D CORE_DEBUG_LEVEL=0`. |
+| **v1.1.5-ru.7** | *Dec 2026* | 🛠️ Added boot-time button recovery gesture + offline `Tinytosh_Setup` AP OTA, manual **Rollback** (`POST /ota/rollback`) in the Web Panel, and JSON backup/restore + OTA controls in `TinytoshPC`. Fixed GitHub Pages root serving and Wi-Fi portal OLED overlay. |
+| **v1.1.5-ru.6** *(PC `1.2.9`)* | *Dec 2026* | 🛡️ Non-blocking `WiFiManager` startup (works without a router), USB `SAVE_ACK` confirmation, dedicated `BambuWorker` background task, and data freshness tracking (`age_sec` + stale flight auto-hide). |
+| **v1.1.5-ru.5** *(PC `1.2.8`)* | *Dec 2026* | 🔒 Chunked OTA with TLS verification & 5s auto-confirm/rollback, build-time gzip for CSS/i18n, isolated FreeRTOS sync (`PendingBgJob`), NVS `cfg_prev` recovery, 7 C++ host tests, and fixes for all audit bugs (`F1`–`F28`, `P1`–`P4`, `R1`–`R3`). |
+| **v1.1.5-ru.1 – ru.4** *(PC `1.2.6`–`1.2.7`)* | *Dec 2026* | 🌐 Full EN/RU localization (Web Panel, Cyrillic OLED, Wi-Fi portal, `TinytoshPC`, Wokwi simulator), dual-slot `partitions_ota.csv` + Wi-Fi OTA, JSON config backup/restore, `ipwho.is` geolocation, Sunrise-Sunset.org v2 Moon Info, 3 NTP servers, `INPUT_PULLDOWN` for TTP223, and automated GitHub Actions builds. |
+
+### Upstream releases (`VladimirGitsarev/Tinytosh`)
 
 | Version | Date | Key Changes |
 | :--- | :--- | :--- |
