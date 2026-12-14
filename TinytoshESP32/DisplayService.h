@@ -44,6 +44,8 @@ public:
     bool isOnFirstEnabledScreen(const AppState& state);
 
     void setContrast(bool dim);
+    bool flushDisplay(bool force = false);
+    void invalidateFrameCache();
 
 private:
     U8G2_FOR_ADAFRUIT_GFX u8g2;
@@ -61,6 +63,7 @@ private:
     int currentScreen = 0;
     int currentSubScreen = 0;
     int lastContrast = -1;
+    bool lastFrameValid = false;
 
     static const int CONTRAST_DIM = 1;
     static const int CONTRAST_MAX = 255;

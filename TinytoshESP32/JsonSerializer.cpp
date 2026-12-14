@@ -159,19 +159,11 @@ String JsonSerializer::buildConfigJson(const Config& config) {
     return output;
 }
 
-String JsonSerializer::buildAppStateJson(const AppState& state) {
-    DynamicJsonDocument doc(6144);
-
-    // 1. Config, grouped identically to buildConfigJson's output
-    JsonObject configObj = doc.createNestedObject("config");
-    populateConfigDoc(state.config, configObj);
-
-    // 2. Live status, grouped by the same domains as config
-    JsonObject status = doc.createNestedObject("status");
-
+void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status) {
     JsonObject general = status.createNestedObject("general");
     general["time"] = TimeService::getCurrentTimeShort(state.config.time_format);
     general["date"] = TimeService::getFullDate(state.config.ui_lang);
+    general["fw_version"] = TINYTOSH_FW_VERSION;
 
     JsonObject calendar = status.createNestedObject("calendar");
     calendar["count"] = state.calendar.count;
@@ -341,7 +333,27 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
         printer["fan_part"] = state.bambu.fan_part;
         printer["fan_aux"] = state.bambu.fan_aux;
     }
+}
 
+String JsonSerializer::buildStatusJson(const AppState& state) {
+    DynamicJsonDocument doc(3072);
+    JsonObject status = doc.createNestedObject("status");
+    populateStatusDoc(state, status);
+    String output;
+    serializeJson(doc, output);
+    return output;
+}
+
+String JsonSerializer::buildAppStateJson(const AppState& state) {
+    DynamicJsonDocument doc(6144);
+
+    // 1. Config, grouped identically to buildConfigJson's output
+    JsonObject configObj = doc.createNestedObject("config");
+    populateConfigDoc(state.config, configObj);
+
+    // 2. Live status, grouped by the same domains as config
+    JsonObject status = doc.createNestedObject("status");
+    populateStatusDoc(state, status);
 
     String output;
     serializeJson(doc, output);

@@ -17,6 +17,7 @@ public:
     void handleRoot();
     void handleStyleCss();
     void handleI18nScript();
+    void handleAppScript();
     void handleLang();
     void handleOtaCheck();
     void handleOtaGithub();
@@ -27,6 +28,7 @@ public:
     void handleConfigImport();
     void handleSave();
     void handleUpdate();
+    void handleStatus();
     void handlePcStats();
     void handleUsbReconnect();
     

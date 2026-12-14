@@ -174,11 +174,11 @@ void handleLongPress() {
   if (appState.config.screen_auto_cycle) {
     Serial.println("🔄 Auto Cycle: ENABLED");
     displayService.drawInfoScreen(icon_unlock, DisplayI18n::text(DisplayI18n::TextKey::AutoCycleOn, ru));
-    displayService.display.display();
+    displayService.flushDisplay(true);
   } else {
     Serial.println("🔒 Auto Cycle: DISABLED (Screen Locked)");
     displayService.drawInfoScreen(icon_lock, DisplayI18n::text(DisplayI18n::TextKey::AutoCycleOff, ru));
-    displayService.display.display();
+    displayService.flushDisplay(true);
   }
   
   configManager.saveConfig(appState.config);
@@ -464,7 +464,7 @@ void loop() {
   if (!shouldDrawScreen) {
     if (!nightModeService.isDisplayCleared()) {
       displayService.display.clearDisplay();
-      displayService.display.display();
+      displayService.flushDisplay(true);
       nightModeService.setDisplayCleared(true);
       Serial.println("💤 Night Mode: Display turned OFF to save power. Waiting for interaction or morning.");
     }
@@ -488,7 +488,7 @@ void loop() {
       }
 
       displayService.drawCurrentScreen(appState);
-      displayService.display.display();
+      displayService.flushDisplay();
       nightModeService.markRedrawn();
     }
   }

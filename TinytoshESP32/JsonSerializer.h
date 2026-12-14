@@ -7,12 +7,14 @@
 class JsonSerializer {
 public:
     static String buildAppStateJson(const AppState& state);
+    static String buildStatusJson(const AppState& state);
     static String buildConfigJson(const Config& config);
     static bool parseConfig(const char* jsonString, AppState& state);
     static bool parseConfigObject(JsonObject doc, AppState& state);
 
 private:
     static void populateConfigDoc(const Config& config, JsonObject configObj);
+    static void populateStatusDoc(const AppState& state, JsonObject status);
 };
 
 #endif

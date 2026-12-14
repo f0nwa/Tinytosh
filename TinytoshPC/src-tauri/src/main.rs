@@ -471,7 +471,7 @@ async fn toggle_connection(app: tauri::AppHandle, port_name: String) -> Result<S
 }
 
 #[tauri::command]
-async fn fetch_device_data(app: tauri::AppHandle) -> Result<String, String> {
+async fn fetch_device_data(app: tauri::AppHandle, status_only: Option<bool>) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let active = state.active_port_name.lock().unwrap().clone();
@@ -480,7 +480,11 @@ async fn fetch_device_data(app: tauri::AppHandle) -> Result<String, String> {
         if active.starts_with("WiFi:") {
             let ip = state.target_wifi_ip.lock().unwrap().clone();
             if ip.is_empty() { return Err("No IP".into()); }
-            let url = format!("http://{}/update", ip);
+            let url = if status_only.unwrap_or(false) {
+                format!("http://{}/update?mode=status", ip)
+            } else {
+                format!("http://{}/update", ip)
+            };
             
             let agent = ureq::builder().timeout(Duration::from_secs(FETCH_CONFIG_TIMEOUT_SEC)).build();
             match agent.get(&url).call() {

@@ -851,11 +851,12 @@ function updateLiveHeader() {
     }
 }
 
-async function fetchDeviceData() {
+async function fetchDeviceData(statusOnly = false) {
     const expectedConn = connectedTo;
     if (!isConnected || otaBusy) return;
     try {
-        const jsonStr = await invoke("fetch_device_data");
+        const effectiveStatusOnly = Boolean(statusOnly && isConfigLoaded);
+        const jsonStr = await invoke("fetch_device_data", { statusOnly: effectiveStatusOnly });
         if (!isConnected || connectedTo !== expectedConn) return;
         const d = JSON.parse(jsonStr);
 
@@ -1391,8 +1392,8 @@ window.addEventListener("DOMContentLoaded", () => {
     
     setInterval(loadPorts, PORT_SCAN_INTERVAL_MS); 
     setInterval(updateStats, LOCAL_TELEMETRY_INTERVAL_MS); 
-    setInterval(fetchDeviceData, HARDWARE_SYNC_INTERVAL_MS); 
-    setTimeout(fetchDeviceData, INITIAL_SYNC_DELAY_MS); 
+    setInterval(() => fetchDeviceData(true), HARDWARE_SYNC_INTERVAL_MS); 
+    setTimeout(() => fetchDeviceData(false), INITIAL_SYNC_DELAY_MS); 
 
     ['autoDetect', 'nightMode', 'showTime', 'showCalendar', 'showWeather', 'showDaylight', 'showMoon', 'showIss', 'showFlight', 'showPopulation', 'showPc', 'showCrypto', 'showCurrency', 'showStock', 'showAQI', 'showMedia', 'showBambu', 'autoCycle', 'customWeatherSyncChk', 'customAqiSyncChk', 'customStockSyncChk', 'customCryptoSyncChk', 'customCurrencySyncChk', 'customIssSyncChk', 'customFlightSyncChk'].forEach(id => {
         var el = document.getElementById(id);

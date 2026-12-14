@@ -56,13 +56,30 @@ void DisplayService::begin(int sda, int scl) {
     } else {
         Serial.println("DisplayService: Display initialized.");
         lastContrast = -1;
+        lastFrameValid = false;
         u8g2.begin(display);
         u8g2.setFontMode(1);
         u8g2.setForegroundColor(SSD1306_WHITE);
         display.clearDisplay();
         display.drawBitmap(0, 0, icon_hello, 128, 64, SSD1306_WHITE);
-        display.display();
+        flushDisplay(true);
     }
+}
+
+bool DisplayService::flushDisplay(bool force) {
+    uint8_t* buf = display.getBuffer();
+    if (!buf) return false;
+    if (!force && lastFrameValid && memcmp(buf, screenBufferNew, sizeof(screenBufferNew)) == 0) {
+        return false;
+    }
+    display.display();
+    memcpy(screenBufferNew, buf, sizeof(screenBufferNew));
+    lastFrameValid = true;
+    return true;
+}
+
+void DisplayService::invalidateFrameCache() {
+    lastFrameValid = false;
 }
 
 void DisplayService::setDisplayLanguage(const String& lang) {
@@ -181,7 +198,7 @@ void DisplayService::showOLEDStatus(std::initializer_list<String> lines, bool cl
         if (cursorY >= display.height()) break;
     }
     
-    display.display();
+    flushDisplay(true);
 }
 
 void DisplayService::drawTimeScreen(const Config& config, String timeStr, String dateStr) {
@@ -2578,8 +2595,9 @@ void DisplayService::animateTransition(int prevScreen, int prevSub, int nextScre
         case ANIM_CURTAIN: animateCurtain(prevScreen, prevSub, nextScreen, nextSub, state); break;
         case ANIM_BLINDS: animateBlinds(prevScreen, prevSub, nextScreen, nextSub, state); break;
         default:
-            display.clearDisplay(); drawScreen(nextScreen, state, nextSub); display.display(); break;
+            display.clearDisplay(); drawScreen(nextScreen, state, nextSub); flushDisplay(true); return;
     }
+    lastFrameValid = true;
 }
 
 void DisplayService::animateHorizontal(int prev, int pSub, int next, int nSub, const AppState& state) {

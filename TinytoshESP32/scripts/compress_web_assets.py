@@ -31,14 +31,18 @@ def format_c_array(name: str, data: bytes) -> str:
 def generate_web_assets_header(project_dir: Path, out_header: Path) -> dict:
     style_path = project_dir / "WebStyle.h"
     i18n_path = project_dir / "WebI18n.h"
+    app_path = project_dir / "WebAppJs.h"
 
     style_raw = extract_raw_literal(style_path)
     i18n_raw = extract_raw_literal(i18n_path)
+    app_raw = extract_raw_literal(app_path)
 
     style_gz = gzip.compress(style_raw, compresslevel=9, mtime=0)
     i18n_gz = gzip.compress(i18n_raw, compresslevel=9, mtime=0)
+    app_gz = gzip.compress(app_raw, compresslevel=9, mtime=0)
     style_ver = hashlib.sha256(style_raw).hexdigest()[:8]
     i18n_ver = hashlib.sha256(i18n_raw).hexdigest()[:8]
+    app_ver = hashlib.sha256(app_raw).hexdigest()[:8]
 
     content = "\n".join(
         [
@@ -52,10 +56,13 @@ def generate_web_assets_header(project_dir: Path, out_header: Path) -> dict:
             "",
             f'#define WEB_STYLE_CSS_VER "{style_ver}"',
             f'#define WEB_I18N_JS_VER "{i18n_ver}"',
+            f'#define WEB_APP_JS_VER "{app_ver}"',
             "",
             format_c_array("WEB_STYLE_CSS_GZ", style_gz),
             "",
             format_c_array("WEB_I18N_JS_GZ", i18n_gz),
+            "",
+            format_c_array("WEB_APP_JS_GZ", app_gz),
             "",
             "#endif",
             "",
@@ -71,6 +78,8 @@ def generate_web_assets_header(project_dir: Path, out_header: Path) -> dict:
         "style_gz": len(style_gz),
         "i18n_raw": len(i18n_raw),
         "i18n_gz": len(i18n_gz),
+        "app_raw": len(app_raw),
+        "app_gz": len(app_gz),
     }
 
 
@@ -83,10 +92,13 @@ def _run_platformio_hook():
     stats = generate_web_assets_header(project_dir, out_header)
     env.Append(CPPPATH=[str(gen_dir)])
 
-    saved = (stats["style_raw"] + stats["i18n_raw"]) - (stats["style_gz"] + stats["i18n_gz"])
+    saved = (stats["style_raw"] + stats["i18n_raw"] + stats["app_raw"]) - (
+        stats["style_gz"] + stats["i18n_gz"] + stats["app_gz"]
+    )
     print(
         f"[compress_web_assets] style.css: {stats['style_raw']} -> {stats['style_gz']} B; "
-        f"i18n.js: {stats['i18n_raw']} -> {stats['i18n_gz']} B (saved {saved} B)"
+        f"i18n.js: {stats['i18n_raw']} -> {stats['i18n_gz']} B; "
+        f"app.js: {stats['app_raw']} -> {stats['app_gz']} B (saved {saved} B)"
     )
 
 
