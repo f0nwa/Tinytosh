@@ -1,9 +1,9 @@
 (function () {
   const STORAGE_KEY = "tinytosh_site_lang";
-
-  function isRuPage() {
-    return /index\.ru\.html$/i.test(window.location.pathname);
-  }
+  let currentLang = "en";
+  let ruDictPromise = null;
+  let enTitle = null;
+  let ewtTranslatorInstalled = false;
 
   function detectTargetLang() {
     const params = new URLSearchParams(window.location.search);
@@ -25,37 +25,120 @@
     return prefersRu ? "ru" : "en";
   }
 
-  function pageUrlFor(lang) {
-    const targetFile = lang === "ru" ? "index.ru.html" : "index.html";
-    const hash = window.location.hash || "";
-    return targetFile + hash;
+  function loadRuDict() {
+    if (!ruDictPromise) {
+      ruDictPromise = fetch("site-ru.json")
+        .then((res) => {
+          if (!res.ok) throw new Error("Failed to load site-ru.json: " + res.status);
+          return res.json();
+        })
+        .catch((err) => {
+          console.error(err);
+          ruDictPromise = null;
+          return null;
+        });
+    }
+    return ruDictPromise;
   }
 
-  const targetLang = detectTargetLang();
-  if (targetLang === "ru" && !isRuPage()) {
-    window.location.replace(pageUrlFor("ru"));
-    return;
+  function syncLangButtons(lang) {
+    document.querySelectorAll(".site-lang-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lang === lang);
+    });
   }
-  if (targetLang === "en" && isRuPage()) {
-    window.location.replace(pageUrlFor("en"));
-    return;
+
+  function updateManifest(lang) {
+    const btn = document.querySelector("esp-web-install-button");
+    if (!btn) return;
+    const manifest = lang === "ru" ? "manifest-ru.json" : "manifest.json";
+    if (btn.getAttribute("manifest") !== manifest) {
+      btn.setAttribute("manifest", manifest);
+    }
+  }
+
+  function updateUrlParam(lang) {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("lang", lang);
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch (_) {}
+  }
+
+  async function applySiteLanguage(lang, opts = {}) {
+    const normalized = lang === "ru" ? "ru" : "en";
+    if (enTitle === null) enTitle = document.title;
+
+    let dict = null;
+    if (normalized === "ru") {
+      dict = await loadRuDict();
+      if (!dict) return;
+    }
+
+    currentLang = normalized;
+    document.documentElement.lang = normalized;
+    document.title = normalized === "ru" && dict.__title__ ? dict.__title__ : enTitle;
+
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+      const key = el.dataset.i18n;
+      if (el.dataset.enText === undefined) el.dataset.enText = el.textContent;
+      el.textContent = normalized === "ru" && dict[key] !== undefined ? dict[key] : el.dataset.enText;
+    });
+
+    document.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      const key = el.dataset.i18nHtml;
+      if (el.dataset.enHtml === undefined) el.dataset.enHtml = el.innerHTML;
+      el.innerHTML = normalized === "ru" && dict[key] !== undefined ? dict[key] : el.dataset.enHtml;
+    });
+
+    document.querySelectorAll("[data-i18n-alt]").forEach((el) => {
+      const key = el.dataset.i18nAlt;
+      if (el.dataset.enAlt === undefined) el.dataset.enAlt = el.getAttribute("alt") || "";
+      el.setAttribute("alt", normalized === "ru" && dict[key] !== undefined ? dict[key] : el.dataset.enAlt);
+    });
+
+    document.querySelectorAll("[data-i18n-href]").forEach((el) => {
+      const key = el.dataset.i18nHref;
+      if (el.dataset.enHref === undefined) el.dataset.enHref = el.getAttribute("href") || "";
+      el.setAttribute("href", normalized === "ru" && dict[key] !== undefined ? dict[key] : el.dataset.enHref);
+    });
+
+    updateManifest(normalized);
+    syncLangButtons(normalized);
+
+    if (normalized === "ru" && !ewtTranslatorInstalled) {
+      installEspWebToolsRuTranslator();
+      ewtTranslatorInstalled = true;
+    }
+
+    if (opts.updateUrl) {
+      updateUrlParam(normalized);
+    }
+
+    window.dispatchEvent(new CustomEvent("tinytosh:langchange", { detail: { lang: normalized } }));
+  }
+
+  const initialLang = detectTargetLang();
+  document.documentElement.lang = initialLang;
+  if (initialLang === "ru") {
+    loadRuDict();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    const currentLang = isRuPage() ? "ru" : "en";
     document.querySelectorAll(".site-lang-btn").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.lang === currentLang);
       btn.addEventListener("click", () => {
         const chosen = btn.dataset.lang === "ru" ? "ru" : "en";
         try { localStorage.setItem(STORAGE_KEY, chosen); } catch (_) {}
         if (chosen !== currentLang) {
-          window.location.href = pageUrlFor(chosen);
+          applySiteLanguage(chosen, { updateUrl: true });
         }
       });
     });
 
-    if (currentLang === "ru") {
-      installEspWebToolsRuTranslator();
+    syncLangButtons(initialLang);
+    if (initialLang === "ru") {
+      applySiteLanguage("ru");
+    } else {
+      updateManifest("en");
     }
   });
 
@@ -139,7 +222,7 @@
     const observedRoots = new WeakSet();
 
     function processNode(root) {
-      if (!root) return;
+      if (!root || currentLang !== "ru") return;
       if (!observedRoots.has(root)) {
         observedRoots.add(root);
         const obs = new MutationObserver(() => processNode(root));
@@ -174,6 +257,7 @@
     }
 
     const bodyObs = new MutationObserver((mutations) => {
+      if (currentLang !== "ru") return;
       for (const m of mutations) {
         for (const n of m.addedNodes) {
           if (n.nodeType === 1 && n.tagName && n.tagName.toLowerCase().startsWith("ewt-")) {

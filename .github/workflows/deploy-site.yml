@@ -83,7 +83,7 @@ jobs:
           set -euo pipefail
           rm -rf dist-site
           mkdir -p dist-site
-          cp index.html index.ru.html style.css script.js i18n.js manifest.json manifest-ru.json version.json Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin dist-site/
+          cp index.html index.ru.html style.css script.js i18n.js site-ru.json manifest.json manifest-ru.json version.json Tinytosh.bin Tinytosh-ru.bin app-en.bin app-ru.bin dist-site/
           cp -r img dist-site/
           ls -la dist-site/
 

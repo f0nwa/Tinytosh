@@ -19,7 +19,7 @@
 [👉 **Launch Setup Guide & Web Flasher**](https://f0nwa.github.io/Tinytosh/)  
 *(Click above to view the assembly guide, wiring diagrams, and configure your device)*
 
-**🕹️ Not ready to build one yet?** Try Tinytosh right in your browser first — no wiring, no printing, no assembly required. [Open the live Wokwi simulator](https://wokwi.com/projects/452257384760576001) and click ▶️ Play.
+**🕹️ Not ready to build one yet?** Try Tinytosh locally with Wokwi first — no wiring, no printing, no assembly required. See [`TinytoshSimulator/README.md`](TinytoshSimulator/README.md) to launch the EN/RU simulator in VS Code.
 
 > ⚠️ **The simulator is a preview, not firmware for your device.** Everything it shows is mock data: there's no Wi-Fi, no location detection, no live APIs, no settings panel, and no PC connection. Don't flash the simulator build onto a real Tinytosh — use the [Web Installer](https://f0nwa.github.io/Tinytosh/) or build `TinytoshESP32/` to get the complete firmware.
 
@@ -176,7 +176,7 @@ npm run tauri build
 
 The [`TinytoshSimulator`](TinytoshSimulator/) folder is a simplified [Wokwi](https://wokwi.com/) simulation — no WiFi, no API calls, no settings panel, just realistic mock data driving the exact same `Config` struct and screen-drawing code as the real firmware. It's the fastest way to see every screen, layout option, and button gesture in action without owning any hardware.
 
-[**🕹️ Try it on Wokwi**](https://wokwi.com/projects/452257384760576001) or run it locally — see [`TinytoshSimulator/README.md`](TinytoshSimulator/README.md) for setup.
+[**🕹️ Run the EN/RU Simulator locally**](TinytoshSimulator/README.md) with Wokwi for VS Code and PlatformIO.
 
 > ⚠️ **The simulator is a preview, not firmware for your device.** Everything it shows is mock data: there's no Wi-Fi, no location detection, no live APIs, no settings panel, and no PC connection. Don't flash the simulator build onto a real Tinytosh — use the [Web Installer](https://f0nwa.github.io/Tinytosh/) or build `TinytoshESP32/` to get the complete firmware.
 

@@ -123,6 +123,7 @@ bool recoveryPortalMode = false;
 bool portalOverlayActive = false;
 bool webServerStarted = false;
 bool wifiEventRegistered = false;
+bool wifiModemSleepEnabled = false;
 
 // Core Application Logic
 
@@ -232,6 +233,7 @@ void startStaNetworking(bool runInitialSync) {
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);
+  wifiModemSleepEnabled = false;
   if (!wifiEventRegistered) {
     wifiEventRegistered = true;
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
@@ -456,6 +458,18 @@ void loop() {
   // 4. Screen Redraw & Visual Action Logic
   bool isTemporarilyAwake = nightModeService.isTemporarilyAwake(activeAction);
   bool shouldDrawScreen = !nightModeService.isScreenOffAction(activeAction) || isTemporarilyAwake;
+
+  // Enable Wi-Fi modem-sleep during latched Night Mode (unless temporarily awake or OTA is active)
+  if (!wifiPortalActive && WiFi.status() == WL_CONNECTED) {
+    bool shouldEnableWifiSleep =
+        nightModeService.isLatched() &&
+        !isTemporarilyAwake &&
+        !dataSyncService.isOtaActive();
+    if (shouldEnableWifiSleep != wifiModemSleepEnabled) {
+      WiFi.setSleep(shouldEnableWifiSleep);
+      wifiModemSleepEnabled = shouldEnableWifiSleep;
+    }
+  }
 
   if (statusOverlayActive) {
     return;

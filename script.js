@@ -108,115 +108,144 @@ function handleSwipe() {
 
 window.addEventListener('resize', () => updateCarousel(true));
 
-document.querySelectorAll('details').forEach((el) => {
-    const summary = el.querySelector('summary');
+document.addEventListener('click', (e) => {
+    const summary = e.target.closest('details > summary');
+    if (!summary) return;
+    const el = summary.parentElement;
     const content = el.querySelector('.assembly-container');
+    if (!content) return;
 
-    summary.addEventListener('click', (e) => {
-        e.preventDefault();
-        if (el.hasAttribute('open')) {
-            const startHeight = content.offsetHeight;
-            content.style.height = `${startHeight}px`;
-            requestAnimationFrame(() => {
-                content.style.height = '0px';
-                content.style.opacity = '0';
-                content.style.paddingTop = '0';
-                content.style.paddingBottom = '0';
-                content.style.borderTopWidth = '0';
-            });
-            content.addEventListener('transitionend', function onEnd() {
-                el.removeAttribute('open');
-                content.style.removeProperty('height');
-                content.style.removeProperty('opacity');
-                content.style.removeProperty('padding-top');
-                content.style.removeProperty('padding-bottom');
-                content.style.removeProperty('border-top-width');
-                content.removeEventListener('transitionend', onEnd);
-            }, { once: true });
-        } else {
-            el.setAttribute('open', '');
-            const endHeight = content.scrollHeight;
+    e.preventDefault();
+    if (el.hasAttribute('open')) {
+        const startHeight = content.offsetHeight;
+        content.style.height = `${startHeight}px`;
+        requestAnimationFrame(() => {
             content.style.height = '0px';
             content.style.opacity = '0';
             content.style.paddingTop = '0';
             content.style.paddingBottom = '0';
             content.style.borderTopWidth = '0';
-            
-            requestAnimationFrame(() => {
-                content.style.height = `${endHeight}px`;
-                content.style.opacity = '1';
-                content.style.paddingTop = '15px';
-                content.style.paddingBottom = '15px';
-                content.style.borderTopWidth = '1px';
-            });
-            
-            content.addEventListener('transitionend', function onEnd() {
-                content.style.height = 'auto';
-                content.style.removeProperty('opacity');
-                content.style.removeProperty('padding-top');
-                content.style.removeProperty('padding-bottom');
-                content.style.removeProperty('border-top-width');
-                content.removeEventListener('transitionend', onEnd);
-            }, { once: true });
-        }
-    });
+        });
+        content.addEventListener('transitionend', function onEnd() {
+            el.removeAttribute('open');
+            content.style.removeProperty('height');
+            content.style.removeProperty('opacity');
+            content.style.removeProperty('padding-top');
+            content.style.removeProperty('padding-bottom');
+            content.style.removeProperty('border-top-width');
+            content.removeEventListener('transitionend', onEnd);
+        }, { once: true });
+    } else {
+        el.setAttribute('open', '');
+        const endHeight = content.scrollHeight;
+        content.style.height = '0px';
+        content.style.opacity = '0';
+        content.style.paddingTop = '0';
+        content.style.paddingBottom = '0';
+        content.style.borderTopWidth = '0';
+
+        requestAnimationFrame(() => {
+            content.style.height = `${endHeight}px`;
+            content.style.opacity = '1';
+            content.style.paddingTop = '15px';
+            content.style.paddingBottom = '15px';
+            content.style.borderTopWidth = '1px';
+        });
+
+        content.addEventListener('transitionend', function onEnd() {
+            content.style.height = 'auto';
+            content.style.removeProperty('opacity');
+            content.style.removeProperty('padding-top');
+            content.style.removeProperty('padding-bottom');
+            content.style.removeProperty('border-top-width');
+            content.removeEventListener('transitionend', onEnd);
+        }, { once: true });
+    }
 });
 
 const REPO = "f0nwa/Tinytosh";
-const UPSTREAM_REPO = "VladimirGitsarev/Tinytosh";
-async function fetchLatestRelease() {
+let cachedReleaseData = null;
+let releaseFetchFailed = false;
+
+function renderReleaseInfo() {
     const loading = document.getElementById('loading-text');
-    try {
-        let response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`);
-        if (!response.ok) {
-            response = await fetch(`https://api.github.com/repos/${UPSTREAM_REPO}/releases/latest`);
-        }
-        if (!response.ok) throw new Error("Network response was not ok");
-        
-        const data = await response.json();
-        
-        const winAsset = data.assets.find(a => a.name.endsWith('.exe') || a.name.endsWith('.msi'));
-        const macAsset = data.assets.find(a => a.name.endsWith('.dmg'));
-        const linAsset = data.assets.find(a => a.name.endsWith('.deb') || a.name.endsWith('.AppImage'));
+    if (!loading) return;
+    const isRu = document.documentElement.lang === 'ru';
 
-        const isRu = document.documentElement.lang === 'ru';
-        if (winAsset) {
-            const btn = document.getElementById('btn-win');
-            btn.href = winAsset.browser_download_url;
-            btn.title = (isRu ? 'Скачать ' : 'Download ') + winAsset.name;
-        } else {
-            document.getElementById('btn-win').classList.add('btn-disabled');
-            document.getElementById('btn-win').innerText = isRu ? "Win (не найдено)" : "Win (Not Found)";
-        }
-
-        if (macAsset) {
-            const btn = document.getElementById('btn-mac');
-            btn.href = macAsset.browser_download_url;
-            btn.title = (isRu ? 'Скачать ' : 'Download ') + macAsset.name;
-        } else {
-            document.getElementById('btn-mac').classList.add('btn-disabled');
-            document.getElementById('btn-mac').innerText = isRu ? "Mac (не найдено)" : "Mac (Not Found)";
-        }
-
-        if (linAsset) {
-            const btn = document.getElementById('btn-linux');
-            btn.href = linAsset.browser_download_url;
-            btn.title = (isRu ? 'Скачать ' : 'Download ') + linAsset.name;
-        } else {
-            document.getElementById('btn-linux').classList.add('btn-disabled');
-            document.getElementById('btn-linux').innerText = isRu ? "Linux (не найдено)" : "Linux (Not Found)";
-        }
-
-        loading.innerHTML = (isRu ? 'Последняя версия: ' : 'Latest Version: ') + `<strong>${data.tag_name}</strong>`;
-        loading.style.color = "var(--accent)";
-
-    } catch (error) {
-        console.error("Failed to fetch release:", error);
-        const isRu = document.documentElement.lang === 'ru';
-        loading.innerText = isRu ? "Не удалось загрузить прямые ссылки. Проверьте релизы на GitHub." : "Could not fetch direct links. Please verify on GitHub.";
+    if (releaseFetchFailed) {
+        loading.textContent = isRu
+            ? "Не удалось загрузить прямые ссылки. Проверьте релизы на GitHub."
+            : "Could not fetch direct links. Please verify on GitHub.";
+        return;
     }
+    if (!cachedReleaseData) {
+        loading.textContent = isRu ? "Загрузка последней версии…" : "Fetching latest version...";
+        return;
+    }
+
+    const data = cachedReleaseData;
+    const winAsset = data.assets.find(a => a.name.endsWith('.exe') || a.name.endsWith('.msi'));
+    const macAsset = data.assets.find(a => a.name.endsWith('.dmg'));
+    const linAsset = data.assets.find(a => a.name.endsWith('.deb') || a.name.endsWith('.AppImage'));
+
+    const btnWin = document.getElementById('btn-win');
+    if (btnWin) {
+        if (winAsset) {
+            btnWin.href = winAsset.browser_download_url;
+            btnWin.title = (isRu ? 'Скачать ' : 'Download ') + winAsset.name;
+            btnWin.classList.remove('btn-disabled');
+        } else {
+            btnWin.classList.add('btn-disabled');
+            btnWin.textContent = isRu ? "Win (не найдено)" : "Win (Not Found)";
+        }
+    }
+
+    const btnMac = document.getElementById('btn-mac');
+    if (btnMac) {
+        if (macAsset) {
+            btnMac.href = macAsset.browser_download_url;
+            btnMac.title = (isRu ? 'Скачать ' : 'Download ') + macAsset.name;
+            btnMac.classList.remove('btn-disabled');
+        } else {
+            btnMac.classList.add('btn-disabled');
+            btnMac.textContent = isRu ? "Mac (не найдено)" : "Mac (Not Found)";
+        }
+    }
+
+    const btnLin = document.getElementById('btn-linux');
+    if (btnLin) {
+        if (linAsset) {
+            btnLin.href = linAsset.browser_download_url;
+            btnLin.title = (isRu ? 'Скачать ' : 'Download ') + linAsset.name;
+            btnLin.classList.remove('btn-disabled');
+        } else {
+            btnLin.classList.add('btn-disabled');
+            btnLin.textContent = isRu ? "Linux (не найдено)" : "Linux (Not Found)";
+        }
+    }
+
+    loading.textContent = isRu ? 'Последняя версия: ' : 'Latest Version: ';
+    const strong = document.createElement('strong');
+    strong.textContent = data.tag_name;
+    loading.appendChild(strong);
+    loading.style.color = "var(--accent)";
 }
 
+async function fetchLatestRelease() {
+    renderReleaseInfo();
+    try {
+        const response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`);
+        if (!response.ok) throw new Error("Network response was not ok: " + response.status);
+        cachedReleaseData = await response.json();
+        releaseFetchFailed = false;
+    } catch (error) {
+        console.error("Failed to fetch release:", error);
+        releaseFetchFailed = true;
+    }
+    renderReleaseInfo();
+}
+
+window.addEventListener('tinytosh:langchange', renderReleaseInfo);
 fetchLatestRelease();
 
 const lightbox = document.createElement('div');
@@ -239,10 +268,19 @@ function closeLightbox() {
     document.body.style.overflow = '';
 }
 
-document.querySelectorAll('img').forEach(img => {
-    if (lightbox.contains(img)) return;
-    img.classList.add('lightbox-zoomable');
-    img.addEventListener('click', () => openLightbox(img));
+function markZoomableImages() {
+    document.querySelectorAll('img').forEach(img => {
+        if (lightbox.contains(img)) return;
+        img.classList.add('lightbox-zoomable');
+    });
+}
+markZoomableImages();
+window.addEventListener('tinytosh:langchange', markZoomableImages);
+
+document.addEventListener('click', (e) => {
+    const img = e.target.closest('img');
+    if (!img || lightbox.contains(img)) return;
+    openLightbox(img);
 });
 
 lightboxClose.addEventListener('click', closeLightbox);

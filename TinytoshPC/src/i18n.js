@@ -409,6 +409,16 @@ function translateNodeText(el, lang) {
   }
 }
 
+export function translateElement(root) {
+  if (!root) return;
+  const selectors = "h3, legend, label, p, button, option, .tile-label, .status-badge, .no-data-tile, .sortable-item";
+  root.querySelectorAll(selectors).forEach((el) => translateNodeText(el, currentLang));
+  root.querySelectorAll("input[placeholder]").forEach((inp) => {
+    if (!inp.dataset.enPh) inp.dataset.enPh = inp.placeholder;
+    inp.placeholder = currentLang === "ru" ? (RU[inp.dataset.enPh] || inp.dataset.enPh) : inp.dataset.enPh;
+  });
+}
+
 export function applyUiLanguage(lang, options = {}) {
   const normalized = lang === "ru" ? "ru" : "en";
   currentLang = normalized;

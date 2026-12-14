@@ -28,10 +28,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libudev-dev
 
-      - name: check JS syntax
+      - name: check unified version and JS syntax
         run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          fw = re.search(r'TINYTOSH_FW_VERSION\s+"([^"]+)"', open("TinytoshESP32/structs.h", encoding="utf-8").read()).group(1)
+          pkg = json.load(open("TinytoshPC/package.json", encoding="utf-8"))["version"]
+          tauri = json.load(open("TinytoshPC/src-tauri/tauri.conf.json", encoding="utf-8"))["version"]
+          cargo = re.search(r'^version\s*=\s*"([^"]+)"', open("TinytoshPC/src-tauri/Cargo.toml", encoding="utf-8").read(), re.M).group(1)
+          m_en = json.load(open("manifest.json", encoding="utf-8"))["version"]
+          m_ru = json.load(open("manifest-ru.json", encoding="utf-8"))["version"]
+          versions = {"firmware": fw, "package.json": pkg, "tauri.conf.json": tauri, "Cargo.toml": cargo, "manifest.json": m_en, "manifest-ru.json": m_ru}
+          print("Versions:", versions)
+          if len(set(versions.values())) != 1:
+              sys.exit("Version mismatch across components!")
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/v"):
+              tag_ver = ref[len("refs/tags/v"):]
+              if tag_ver != fw:
+                  sys.exit(f"Tag version {tag_ver} does not match unified version {fw}!")
+          PY
           node --check TinytoshPC/src/main.js
           node --check TinytoshPC/src/i18n.js
+          node --check i18n.js
+          node --check script.js
 
       - name: run Rust unit tests
         working-directory: ./TinytoshPC/src-tauri

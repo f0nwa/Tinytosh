@@ -13,10 +13,9 @@
 !/manifest.json
 !/manifest-ru.json
 !/i18n.js
+!/site-ru.json
 !/script.js
 !/style.css
-!/Tinytosh.bin
-!/Tinytosh-ru.bin
 !/.github/workflows/*.yml
 !/.github/workflows/*.yaml
 

@@ -12,19 +12,16 @@
 
 Чтобы оценить макеты экранов, анимации и жесты кнопки (одиночное нажатие, двойное нажатие, долгое удержание) ещё до сборки устройства. Симулятор использует ту же логику отрисовки и структуру `Config`, что и основная прошивка, но на заранее заданных тестовых данных из `structs.h`.
 
-## 🚀 Попробовать в браузере
-
-👉 **[Открыть симулятор Tinytosh в Wokwi](https://wokwi.com/projects/452257384760576001)**
-
-Перейдите по ссылке и нажмите зелёную кнопку ▶️ Play.
-
 ## 💻 Локальный запуск в VS Code
+
+Запустите EN/RU симуляцию форка локально в VS Code с помощью Wokwi:
 
 1. Установите [VS Code](https://code.visualstudio.com/), расширение [Wokwi for VS Code](https://marketplace.visualstudio.com/items?itemName=wokwi.wokwi-vscode) и [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide).
 2. Откройте папку `TinytoshSimulator/` в VS Code.
-3. Соберите скетч:
+3. Соберите скетч (английский или русский профиль):
    ```bash
-   pio run
+   pio run -e seeed_xiao_esp32c3      # English
+   pio run -e seeed_xiao_esp32c3_ru   # Русский (кириллица на OLED)
    ```
 4. В палитре команд выполните **`Wokwi: Start Simulator`**.
 

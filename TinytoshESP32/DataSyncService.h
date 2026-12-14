@@ -19,6 +19,7 @@ public:
     void applyPendingBackgroundResult(AppState& state);
     void bumpConfigGeneration();
     void setOtaActive(bool active);
+    bool isOtaActive() const { return otaActive.load(); }
     bool isSyncRunning() const;
 
 private:

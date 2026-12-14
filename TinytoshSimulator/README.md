@@ -14,21 +14,16 @@ Not everyone wants to commit to buying parts, printing a case, and wiring up an 
 
 It's a simplified, standalone build of the display logic: no WiFi, no API calls, no settings web panel, no persistence. All the weather, air quality, stocks, crypto, flights, and everything else you see is realistic mock data hardcoded into `structs.h`, driven by the same `Config` struct and the same screen-drawing code as the real firmware. Every screen, layout option, and button gesture (single tap, double tap, long press) behaves exactly as it does on real hardware — it just isn't fetching anything live.
 
-## 🚀 Try it now (no install required)
+## 💻 Run it locally in VS Code
 
-👉 **[Open the Tinytosh Simulator on Wokwi](https://wokwi.com/projects/452257384760576001)**
-
-Just follow the link and hit the green ▶️ Play button — that's it.
-
-## 💻 Run it locally
-
-Prefer to tinker in your own editor? You can run this same simulation locally in VS Code:
+You can run the fork's EN/RU simulation locally in VS Code with Wokwi:
 
 1. Install [VS Code](https://code.visualstudio.com/), the [Wokwi for VS Code](https://marketplace.visualstudio.com/items?itemName=wokwi.wokwi-vscode) extension, and the [PlatformIO IDE](https://marketplace.visualstudio.com/items?itemName=platformio.platformio-ide) extension.
 2. Open this folder (`TinytoshSimulator/`) in VS Code.
-3. Build the firmware:
+3. Build the firmware (English or Russian):
    ```bash
-   pio run
+   pio run -e seeed_xiao_esp32c3      # English
+   pio run -e seeed_xiao_esp32c3_ru   # Russian (Cyrillic OLED)
    ```
 4. Open the Command Palette and run **`Wokwi: Start Simulator`**.
 

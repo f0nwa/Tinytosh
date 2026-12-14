@@ -1,4 +1,4 @@
-import { applyUiLanguage, getSavedUiLanguage, t } from "./i18n.js";
+import { applyUiLanguage, getSavedUiLanguage, t, translateElement } from "./i18n.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -1323,7 +1323,8 @@ window.addStockRow = function(val = null) {
     if (!container || container.children.length >= 5) return;
     const div = document.createElement("div"); div.className = "multi-row";
     let opts = topStocks.map(s => `<option value="${s[1]}">${s[0]} - ${s[1]}</option>`).join('');
-    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Track Stock:"))}</label><select name="stock_symbols[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'stock-list-container')">-</button>`;
+    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">Track Stock:</label><select name="stock_symbols[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'stock-list-container')">-</button>`;
+    translateElement(div);
     container.appendChild(div);
     if (val) div.querySelector("select").value = val;
     formDirty = true;
@@ -1335,7 +1336,8 @@ window.addCryptoRow = function(val = null) {
     if (!container || container.children.length >= 5) return;
     const div = document.createElement("div"); div.className = "multi-row";
     let opts = topCoins.map(c => `<option value="${c[0]}">${c[1]}</option>`).join('');
-    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Track Crypto:"))}</label><select name="crypto_ids[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'crypto-list-container')">-</button>`;
+    div.innerHTML = `<div class="input-wrapper"><label class="mt-0">Track Crypto:</label><select name="crypto_ids[]">${opts}</select></div><button type="button" class="btn-remove" onclick="removeRow(this, 'crypto-list-container')">-</button>`;
+    translateElement(div);
     container.appendChild(div);
     if (val) div.querySelector("select").value = val;
     formDirty = true;
@@ -1348,10 +1350,11 @@ window.addCurrencyRow = function(bVal = null, tVal = null, mVal = null) {
     const div = document.createElement("div"); div.className = "multi-row";
     let cOpts = allCurrencies.map(c => `<option value="${c[0]}">${c[0].toUpperCase()}</option>`).join('');
     div.innerHTML = `
-      <div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Base:"))}</label><select name="currency_bases[]">${cOpts}</select></div>
-      <div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Target:"))}</label><select name="currency_targets[]">${cOpts}</select></div>
-      <div class="input-wrapper"><label class="mt-0">${escapeHtml(t("Mult:"))}</label><select name="currency_multipliers[]"><option value="1">1</option><option value="10">10</option><option value="100">100</option><option value="1000">1000</option></select></div>
+      <div class="input-wrapper"><label class="mt-0">Base:</label><select name="currency_bases[]">${cOpts}</select></div>
+      <div class="input-wrapper"><label class="mt-0">Target:</label><select name="currency_targets[]">${cOpts}</select></div>
+      <div class="input-wrapper"><label class="mt-0">Mult:</label><select name="currency_multipliers[]"><option value="1">1</option><option value="10">10</option><option value="100">100</option><option value="1000">1000</option></select></div>
       <button type="button" class="btn-remove" onclick="removeRow(this, 'currency-list-container')">-</button>`;
+    translateElement(div);
     container.appendChild(div);
     if (bVal) div.querySelector("select[name='currency_bases[]']").value = bVal;
     if (tVal) div.querySelector("select[name='currency_targets[]']").value = tVal;
