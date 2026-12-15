@@ -3,18 +3,18 @@
 Срез на **2026-12-15**. Форк [`f0nwa/Tinytosh`](https://github.com/f0nwa/Tinytosh) ведётся с 2026-12-10 от оригинального проекта [`VladimirGitsarev/Tinytosh`](https://github.com/VladimirGitsarev/Tinytosh) (автор — Uladzimir Hitsarau).
 
 - **Точка ответвления (`upstream/main`):** [`0541236`](https://github.com/VladimirGitsarev/Tinytosh/commit/0541236e28a88302a4ba1bb4ab0535c27aba4aa7) (тег `v1.2.5`, прошивка `1.1.5`; новых коммитов в оригинале на дату среза нет).
-- **Текущий релиз форка (`origin/main`):** тег [`v1.4.0`](https://github.com/f0nwa/Tinytosh/releases/tag/v1.4.0).
-- **Сравнение в GitHub:** [`0541236...v1.4.0`](https://github.com/f0nwa/Tinytosh/compare/0541236e28a88302a4ba1bb4ab0535c27aba4aa7...v1.4.0)
+- **Текущий релиз форка (`origin/main`):** тег [`v1.4.1`](https://github.com/f0nwa/Tinytosh/releases/tag/v1.4.1).
+- **Сравнение в GitHub:** [`0541236...v1.4.1`](https://github.com/f0nwa/Tinytosh/compare/0541236e28a88302a4ba1bb4ab0535c27aba4aa7...v1.4.1)
 
-## Актуальные версии (`1.4.0`)
+## Актуальные версии (`1.4.1`)
 
 Начиная с `v1.3.0` прошивка ESP32-C3, `TinytoshPC` и манифесты веб-установщика используют единую версию SemVer (с автоматической проверкой совпадения в CI).
 
 | Компонент | Версия | Статус |
 | --- | --- | --- |
-| Прошивка ESP32-C3 (EN и RU) | `1.4.0` | Сборки EN/RU (`RAM 17,1%`, `Flash 85,0%`, `1 727 569` Б) и 14 C++ хост-тестов прошли; на физической плате подтверждены 5/5 чистых перезагрузок с Bambu online, `/diagnostics` и полным циклом HTTPS-сервисов |
-| Приложение PC Bridge (`TinytoshPC`) | `1.4.0` | Собирается в GitHub Actions для Windows, macOS и Linux с прогоном `cargo test --locked`; синхронизирован с веб-панелью `1.4.0` |
-| Веб-установщик и OTA-манифест | `1.4.0` | Публикуется на [`f0nwa.github.io/Tinytosh/`](https://f0nwa.github.io/Tinytosh/) · [`version.json`](https://f0nwa.github.io/Tinytosh/version.json) |
+| Прошивка ESP32-C3 (EN и RU) | `1.4.1` | Сборки EN/RU и 14 C++ хост-тестов проходят; функционально идентична `1.4.0` (поднята единая версия релиза) |
+| Приложение PC Bridge (`TinytoshPC`) | `1.4.1` | Добавлена защита от повторного запуска нескольких экземпляров (`single_instance.rs`); собирается в GitHub Actions для Windows, macOS и Linux с прогоном `cargo test --locked` |
+| Веб-установщик и OTA-манифест | `1.4.1` | Публикуется на [`f0nwa.github.io/Tinytosh/`](https://f0nwa.github.io/Tinytosh/) · [`version.json`](https://f0nwa.github.io/Tinytosh/version.json) |
 | Симулятор Wokwi (`TinytoshSimulator`) | EN / RU | Локальная сборка EN/RU с кириллицей и экраном «Пиксельный Macintosh» (`seeed_xiao_esp32c3`, `seeed_xiao_esp32c3_ru`) |
 
 ---
@@ -86,7 +86,8 @@
 | 2026-12-13 | `1.1.5-ru.7` | [`f29df38`](https://github.com/f0nwa/Tinytosh/commit/f29df38), [`d31768f`](https://github.com/f0nwa/Tinytosh/commit/d31768f) | Фикс деплоя GitHub Pages (`./dist-site`), экспорт/импорт JSON и OTA в `TinytoshPC`, жест восстановления с кнопки + аварийная AP `Tinytosh_Setup` с OTA, ручной откат `POST /ota/rollback`, фикс экрана `Tinytosh_Setup` на OLED |
 | 2026-12-14 | `1.1.5-ru.8` / `v1.2.5-ru.5` | [`a495379`](https://github.com/f0nwa/Tinytosh/commit/a495379) | Пропуск неизменных кадров OLED (`flushDisplay`), раздельный `GET /status`, gzip для `WebAppJs.h`, `-D CORE_DEBUG_LEVEL=0` (−98 КБ Flash), `TinytoshPC 1.2.10` |
 | 2026-12-14 | **`1.3.0`** / **`v1.3.0`** | [`6cfb108`](https://github.com/f0nwa/Tinytosh/commit/6cfb108), [`f24e67d`](https://github.com/f0nwa/Tinytosh/commit/f24e67d) | Единый `index.html` + `site-ru.json` (убрано дублирование `index.ru.html`), удалён устаревший `Tinytosh.bin`, ссылки симулятора переведены на `TinytoshSimulator`, унифицирована версия **`1.3.0`** для всех компонентов с CI-проверкой, `WiFi.setSleep(true)` в ночном режиме, SemVer-суффиксы в `OtaVersion.h`, возврат `RU → EN` в `TinytoshPC`. На физической плате подтверждены онлайн-OTA до `1.3.0` и откат |
-| 2026-12-15 | **`1.4.0`** / **`v1.4.0`** | релиз `v1.4.0` | Экран «Пиксельный Macintosh» (Вариант 3: мимика, фоновые эффекты, ручное подмигивание, 4-секундные реакции на Wi-Fi и печать Bambu, пауза, включён первым перед часами по умолчанию при установке и обновлении; синхронизирован в `TinytoshPC` и симуляторе). Устранены зависания TLS/HTTPS на ESP32-C3: кооперативная пауза `BambuWorker`, единый потоковый `HttpFetch.h` без `HTTPClient::getString()`, компактный `StockService` (`?range=1d&interval=1d`) — 5/5 чистых стартов на плате. Неблокирующий `PanelServer`, покадровые переходы `DisplayTransition`, `/diagnostics`, перевод `/update` в портале Wi-Fi, 14 C++ хост-тестов |
+| 2026-12-15 | **`1.4.0`** / **`v1.4.0`** | [`df83564`](https://github.com/f0nwa/Tinytosh/commit/df83564) | Экран «Пиксельный Macintosh» (Вариант 3: мимика, фоновые эффекты, ручное подмигивание, 4-секундные реакции на Wi-Fi и печать Bambu, пауза, включён первым перед часами по умолчанию при установке и обновлении; синхронизирован в `TinytoshPC` и симуляторе). Устранены зависания TLS/HTTPS на ESP32-C3: кооперативная пауза `BambuWorker`, единый потоковый `HttpFetch.h` без `HTTPClient::getString()`, компактный `StockService` (`?range=1d&interval=1d`) — 5/5 чистых стартов на плате. Неблокирующий `PanelServer`, покадровые переходы `DisplayTransition`, `/diagnostics`, перевод `/update` в портале Wi-Fi, 14 C++ хост-тестов |
+| 2026-12-15 | **`1.4.1`** / **`v1.4.1`** | релиз `v1.4.1` | Защита от повторного запуска нескольких экземпляров `TinytoshPC` (`single_instance.rs`: эксклюзивная файловая блокировка ОС на пользователя + активация окна уже запущенного экземпляра при запуске без `--minimized`, 5 Rust unit-тестов) |
 
 ---
 

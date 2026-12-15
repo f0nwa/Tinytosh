@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod single_instance;
+
 use std::io::{Cursor, Read};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -925,6 +927,14 @@ fn set_tray_language(lang: String, tray_items: tauri::State<TrayMenuItems>) {
 }
 
 fn main() {
+    let args: Vec<String> = env::args().collect();
+    let is_minimized = args.contains(&"--minimized".to_string());
+
+    let mut instance_guard = match single_instance::acquire(!is_minimized) {
+        single_instance::AcquireResult::Primary(guard) => guard,
+        single_instance::AcquireResult::AlreadyRunning => return,
+    };
+
     let app_state = AppState {
         stats: Mutex::new("{}".to_string()),
         port: Mutex::new(None),
@@ -966,8 +976,16 @@ fn main() {
             export_device_config, import_device_config, ota_check_updates, ota_install_github, ota_upload_firmware
         ])
         .setup(move |app| {
-            let args: Vec<String> = env::args().collect();
-            let is_minimized = args.contains(&"--minimized".to_string());
+            let wake_handle = app.handle().clone();
+            instance_guard.start_wake_listener(move || {
+                let handle_for_main = wake_handle.clone();
+                let _ = wake_handle.run_on_main_thread(move || {
+                    if let Some(w) = handle_for_main.get_webview_window("main") {
+                        show_window_safely(&handle_for_main, w);
+                    }
+                });
+            });
+            app.manage(instance_guard);
 
             #[cfg(target_os = "macos")]
             if is_minimized {
@@ -1194,8 +1212,7 @@ fn main() {
                 }
             });
 
-            let args: Vec<String> = env::args().collect();
-            if !args.contains(&"--minimized".to_string()) {
+            if !is_minimized {
                 if let Some(w) = app.get_webview_window("main") { 
                     show_window_safely(&app.handle(), w); 
                 }
