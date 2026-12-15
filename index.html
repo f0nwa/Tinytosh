@@ -30,6 +30,7 @@
                 <div class="info-box flex-row" style="margin-top: 25px; align-items: flex-start; flex-direction: column;">
                     <h3 style="margin: 0 0 10px 0; color: var(--accent);" data-i18n="t2">Available Screens & Services</h3>
                     <ul class="screens-list">
+                        <li data-i18n-html="h_pixel_mac">🖥️ <a href="#screen-pixel-mac"><strong>Pixel Macintosh:</strong></a> An animated retro Mac companion with live expressions, ambient effects (weather, music, PC load, time of day), and 4-second pop-up reactions to Wi-Fi and Bambu printer events.</li>
                         <li data-i18n-html="h3">🕒 <a href="#screen-clock"><strong>Internet Clock:</strong></a> Auto-syncs time and date based on your location.</li>
                         <li data-i18n-html="h4">📅 <a href="#screen-calendar"><strong>Calendar:</strong></a> Displays the current date, monthly grid, and national holidays.</li>
                         <li data-i18n-html="h5">🌤️ <a href="#screen-weather"><strong>Weather Station:</strong></a> Live Temperature, Humidity, and Forecasts (via Open-Meteo).</li>
@@ -497,6 +498,38 @@
                             <li data-i18n-html="h122"><strong>Double Tap:</strong> Jumps back to the previous active screen, so you can navigate your rotation in either direction.</li>
                             <li data-i18n-html="h123"><strong>Long Press (Hold):</strong> Locks or unlocks the current screen. Disables the auto-cycle rotation so you can keep a specific screen visible as long as you want.</li>
                         </ul>
+                    </div>
+
+                    <div class="feature-item" id="screen-pixel-mac" data-i18n-html="b_pixel_mac">
+                        <div class="feature-header">🖥️ Pixel Macintosh</div>
+                        <div class="feature-section-title">Function</div>
+                        <p>An animated retro Macintosh face inspired by the classic Finder icon, rendered pixel-by-pixel on the 128×64 OLED. Enabled by default as the first screen in the cycle (before the clock) on both fresh installs and upgrades from older versions without this screen.</p>
+                        <div class="feature-section-title">How It Works</div>
+                        <ul>
+                            <li><strong>Natural Expressions &amp; Time-of-Day Mood:</strong> Smoothly cycles through blinking (including double blinks), glancing left/right, winking, curiosity, joy, yawning, and dozing off. Adapts to your local time: wakes up and smiles more in the morning (06:00–09:59), stays alert during the day, and yawns or naps in the evening/night (22:00–05:59).</li>
+                            <li><strong>Ambient Effects (on its own screen):</strong> Subtly reacts to live data from your other modules using priority order: <strong>High PC Load</strong> (CPU ≥ 85% or RAM ≥ 90% for 10+ s) → <strong>Music Playing</strong> (floating notes while PC Media plays) → <strong>Weather</strong> (raindrops, snow, or heat waves at ≥ 30 °C).</li>
+                            <li><strong>Pop-Up Reactions (4 seconds):</strong> Even when another screen is displayed (or locked with a long press), the character briefly pops up for 4 seconds on <strong>Wi-Fi disconnect</strong> (after a 3-second debounce) or <strong>reconnect</strong>, and when a <strong>Bambu Lab print starts, finishes, or fails</strong>. The interrupted screen's timer pauses and resumes for its remaining time afterward; tapping the button dismisses the pop-up immediately.</li>
+                            <li><strong>Button &amp; Night Mode Behavior:</strong> Switching manually to Pixel Macintosh triggers a friendly wink. A long press locks the screen while keeping the face animated. During Night Mode (if the display stays dimmed/on), the character switches to a quiet sleeping face, and pop-ups are paused during Night Mode and OTA updates.</li>
+                        </ul>
+                        <div class="feature-section-title">Settings</div>
+                        <ul>
+                            <li><strong>Enable &amp; Order:</strong> Toggle <em>Pixel Macintosh</em> on/off or drag it to any position in the <strong>Screen Display Order</strong> panel.</li>
+                            <li><strong>Pop-up reactions (Wi-Fi &amp; printer):</strong> Enabled by default. Uncheck to keep Pixel Macintosh strictly in its regular rotation slot without interrupting other screens.</li>
+                        </ul>
+
+                        <details open>
+                            <summary>📸 Screen Preview</summary>
+                            <div class="assembly-container">
+                                <div class="assembly-grid">
+                                    <div class="assembly-item">
+                                        <div class="assembly-img-wrapper">
+                                            <img src="img/render_pixel_mac.gif" alt="Pixel Macintosh OLED Animation" width="512" height="256" loading="lazy">
+                                        </div>
+                                        <div class="assembly-caption">Animated OLED Render</div>
+                                    </div>
+                                </div>
+                            </div>
+                        </details>
                     </div>
 
                     <div class="feature-item" id="screen-clock" data-i18n-html="b124">
