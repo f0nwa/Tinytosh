@@ -130,6 +130,7 @@ void BambuService::loop() {
 
 void BambuService::resetWorkerData() {
     workerData.status = "SYNCING";
+    workerData.last_success_ms = 0;
     workerData.progress = 0;
     workerData.time_left = 0;
     workerData.nozzle_temp = 0.0f;
@@ -458,6 +459,7 @@ void BambuService::consumeReport() {
         JsonObject printData = doc.as<JsonObject>();
 
         lastReportAt = lastMessageTime;
+        workerData.last_success_ms = lastMessageTime;
         if (!printData["gcode_state"].isNull()) {
             workerData.status = printData["gcode_state"].as<String>();
             if (workerData.status.length() && workerData.status != "SYNCING") {

@@ -4,6 +4,7 @@
 #include "IntervalLimits.h"
 #include "IssService.h"
 #include "PopulationService.h"
+#include "ServiceRetry.h"
 #include "TimeService.h"
 
 void JsonSerializer::populateConfigDoc(const Config& config, JsonObject configObj) {
@@ -163,6 +164,8 @@ String JsonSerializer::buildConfigJson(const Config& config) {
 }
 
 void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status) {
+    const uint32_t nowMs = millis();
+
     JsonObject general = status.createNestedObject("general");
     general["time"] = TimeService::getCurrentTimeShort(state.config.time_format);
     general["date"] = TimeService::getFullDate(state.config.ui_lang);
@@ -170,6 +173,9 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
 
     JsonObject calendar = status.createNestedObject("calendar");
     calendar["count"] = state.calendar.count;
+    if (state.calendar.last_success_ms > 0) {
+        calendar["age_sec"] = ServiceRetry::ageSec(nowMs, state.calendar.last_success_ms);
+    }
 
     JsonObject weather = status.createNestedObject("weather");
     weather["update_time"] = state.weather.update_time;
@@ -183,7 +189,7 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         weather["pressure"] = String(state.weather.pressure, 0);
         weather["visibility"] = String(state.weather.visibility / 1000.0, 1);
         if (state.weather.last_success_ms > 0) {
-            weather["age_sec"] = (millis() - state.weather.last_success_ms) / 1000UL;
+            weather["age_sec"] = ServiceRetry::ageSec(nowMs, state.weather.last_success_ms);
         }
     }
 
@@ -202,7 +208,7 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         aqi["uv"] = String(state.aqi.uv, 1);
         aqi["ch4"] = String(state.aqi.ch4, 1);
         if (state.aqi.last_success_ms > 0) {
-            aqi["age_sec"] = (millis() - state.aqi.last_success_ms) / 1000UL;
+            aqi["age_sec"] = ServiceRetry::ageSec(nowMs, state.aqi.last_success_ms);
         }
     }
 
@@ -212,6 +218,9 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         daylight["sunset"] = TimeService::formatMinsFromMidnight(state.daylight.sunset_mins, state.config.time_format);
         daylight["solar_noon"] = TimeService::formatMinsFromMidnight(state.daylight.noon_mins, state.config.time_format);
         daylight["day_length"] = TimeService::formatDurationMins(state.daylight.length_mins);
+        if (state.daylight.last_success_ms > 0) {
+            daylight["age_sec"] = ServiceRetry::ageSec(nowMs, state.daylight.last_success_ms);
+        }
     }
 
     if (state.moon.curphase != "N/A") {
@@ -220,6 +229,9 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         moon["set"] = state.moon.set_mins != -1 ? TimeService::formatMinsFromMidnight(state.moon.set_mins, state.config.time_format) : "--:--";
         moon["phase"] = state.moon.curphase;
         moon["illum"] = state.moon.fracillum;
+        if (state.moon.last_success_ms > 0) {
+            moon["age_sec"] = ServiceRetry::ageSec(nowMs, state.moon.last_success_ms);
+        }
     }
 
     if (IssService::isValid(state.iss)) {
@@ -236,7 +248,7 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         iss["distance"] = String((int)round(IssService::distanceFrom(state.iss, state.config.latitude, state.config.longitude))) + (isMiles ? " mi" : " km");
         iss["visibility"] = state.iss.is_daylight ? "daylight" : "eclipsed";
         if (state.iss.fetched_at_ms > 0) {
-            iss["age_sec"] = (millis() - state.iss.fetched_at_ms) / 1000UL;
+            iss["age_sec"] = ServiceRetry::ageSec(nowMs, state.iss.fetched_at_ms);
         }
     }
 
@@ -250,7 +262,7 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
             flight["route"] = c.has_route ? (c.origin_code + " → " + c.destination_code) : "N/A";
         }
         if (state.flight.last_success_ms > 0) {
-            flight["age_sec"] = (millis() - state.flight.last_success_ms) / 1000UL;
+            flight["age_sec"] = ServiceRetry::ageSec(nowMs, state.flight.last_success_ms);
         }
     }
 
@@ -265,32 +277,55 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
             population["country_live"] = String(PopulationService::getLivePopulation(state.population.country_pop_base, state.population.country_growth, state.population.country_year));
             population["country_growth"] = String(state.population.country_growth, 2);
         }
+        if (state.population.last_success_ms > 0) {
+            population["age_sec"] = ServiceRetry::ageSec(nowMs, state.population.last_success_ms);
+        }
     }
 
     JsonObject stocks = status.createNestedObject("stocks");
     JsonArray stockData = stocks.createNestedArray("data");
+    bool hasStockAge = false;
+    uint32_t maxStockAge = 0;
     for (int i = 0; i < state.config.stock_count; i++) {
         if (state.stocks[i].updated) {
             JsonObject obj = stockData.createNestedObject();
             obj["symbol"] = state.stocks[i].symbol;
             obj["price"] = String(state.stocks[i].price, 2);
             obj["change"] = String(state.stocks[i].percent_change, 2);
+            if (state.stocks[i].last_success_ms > 0) {
+                uint32_t age = ServiceRetry::ageSec(nowMs, state.stocks[i].last_success_ms);
+                obj["age_sec"] = age;
+                if (!hasStockAge || age > maxStockAge) maxStockAge = age;
+                hasStockAge = true;
+            }
         }
     }
+    if (hasStockAge) stocks["age_sec"] = maxStockAge;
 
     JsonObject crypto = status.createNestedObject("crypto");
     JsonArray cryptoData = crypto.createNestedArray("data");
+    bool hasCryptoAge = false;
+    uint32_t maxCryptoAge = 0;
     for (int i = 0; i < state.config.crypto_count; i++) {
         if (state.cryptos[i].updated) {
             JsonObject obj = cryptoData.createNestedObject();
             obj["symbol"] = String(state.cryptos[i].symbol);
             obj["price"] = String(state.cryptos[i].price_usd);
             obj["change"] = String(state.cryptos[i].percent_change_24h, 1);
+            if (state.cryptos[i].last_success_ms > 0) {
+                uint32_t age = ServiceRetry::ageSec(nowMs, state.cryptos[i].last_success_ms);
+                obj["age_sec"] = age;
+                if (!hasCryptoAge || age > maxCryptoAge) maxCryptoAge = age;
+                hasCryptoAge = true;
+            }
         }
     }
+    if (hasCryptoAge) crypto["age_sec"] = maxCryptoAge;
 
     JsonObject currency = status.createNestedObject("currency");
     JsonArray currencyData = currency.createNestedArray("data");
+    bool hasCurrencyAge = false;
+    uint32_t maxCurrencyAge = 0;
     for (int i = 0; i < state.config.currency_count; i++) {
         if (state.currencies[i].updated) {
             JsonObject obj = currencyData.createNestedObject();
@@ -298,8 +333,15 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
             int decimals = (displayRate < 10.0) ? 3 : (displayRate < 100.0) ? 2 : (displayRate < 1000.0) ? 1 : 0;
             obj["base_text"] = String(state.config.currency_multipliers[i]) + " " + state.currencies[i].base;
             obj["target_text"] = String(displayRate, decimals) + " " + state.currencies[i].target;
+            if (state.currencies[i].last_success_ms > 0) {
+                uint32_t age = ServiceRetry::ageSec(nowMs, state.currencies[i].last_success_ms);
+                obj["age_sec"] = age;
+                if (!hasCurrencyAge || age > maxCurrencyAge) maxCurrencyAge = age;
+                hasCurrencyAge = true;
+            }
         }
     }
+    if (hasCurrencyAge) currency["age_sec"] = maxCurrencyAge;
 
     JsonObject pc = status.createNestedObject("pc");
     if (state.pc.cpu_percent > 0.1) {
@@ -311,8 +353,11 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
     String activeId = state.config.active_pc_id;
     int lastColonPos = activeId.lastIndexOf(':');
     if (lastColonPos > 3) activeId = activeId.substring(0, lastColonPos);
-    bool isPcPaired = (activeId != "" && (millis() - state.pc.last_update < 10000));
+    bool isPcPaired = (activeId != "" && (nowMs - state.pc.last_update < 10000));
     pc["status"] = isPcPaired ? ("🔒 Paired to " + activeId) : "";
+    if (state.pc.last_update > 0) {
+        pc["age_sec"] = ServiceRetry::ageSec(nowMs, state.pc.last_update);
+    }
 
     if (state.media.status.length() > 0) {
         JsonObject media = status.createNestedObject("media");
@@ -320,6 +365,9 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         media["name"] = state.media.name;
         media["author"] = state.media.author;
         media["album"] = state.media.album;
+        if (state.media.last_update > 0) {
+            media["age_sec"] = ServiceRetry::ageSec(nowMs, state.media.last_update);
+        }
     }
 
     if (state.bambu.status != "SYNCING") {
@@ -335,11 +383,14 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
         printer["bed_target"] = String(state.bambu.bed_target, 1);
         printer["fan_part"] = state.bambu.fan_part;
         printer["fan_aux"] = state.bambu.fan_aux;
+        if (state.bambu.last_success_ms > 0) {
+            printer["age_sec"] = ServiceRetry::ageSec(nowMs, state.bambu.last_success_ms);
+        }
     }
 }
 
 String JsonSerializer::buildStatusJson(const AppState& state) {
-    DynamicJsonDocument doc(3072);
+    DynamicJsonDocument doc(4096);
     JsonObject status = doc.createNestedObject("status");
     populateStatusDoc(state, status);
     String output;
@@ -349,7 +400,7 @@ String JsonSerializer::buildStatusJson(const AppState& state) {
 }
 
 String JsonSerializer::buildAppStateJson(const AppState& state) {
-    DynamicJsonDocument doc(6144);
+    DynamicJsonDocument doc(7168);
 
     // 1. Config, grouped identically to buildConfigJson's output
     JsonObject configObj = doc.createNestedObject("config");
@@ -365,6 +416,17 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
     return output;
 }
 
+bool JsonSerializer::parseConfig(const char* jsonString, Config& config) {
+    DynamicJsonDocument doc(5120);
+    DeserializationError error = deserializeJson(doc, jsonString);
+    if (error || !doc.is<JsonObject>()) return false;
+    return parseConfigObject(doc.as<JsonObject>(), config);
+}
+
+bool JsonSerializer::parseConfigObject(JsonObject doc, Config& config) {
+    return parseConfigObjectInternal(doc, config, nullptr);
+}
+
 bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
     DynamicJsonDocument doc(5120);
     DeserializationError error = deserializeJson(doc, jsonString);
@@ -373,9 +435,11 @@ bool JsonSerializer::parseConfig(const char* jsonString, AppState& state) {
 }
 
 bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
-    if (doc.isNull()) return false;
+    return parseConfigObjectInternal(doc, state.config, &state);
+}
 
-    Config& config = state.config;
+bool JsonSerializer::parseConfigObjectInternal(JsonObject doc, Config& config, AppState* state) {
+    if (doc.isNull()) return false;
 
     if (doc.containsKey("hardware")) {
         JsonObject g = doc["hardware"];
@@ -573,7 +637,7 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
         if (g.containsKey("mode")) {
             String mode = g["mode"].as<String>();
             if (mode != config.flight_mode) {
-                state.flight.invalidateAircraft();
+                if (state) state->flight.invalidateAircraft();
                 config.flight_mode = mode;
             }
         }
@@ -597,7 +661,9 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
         if (g.containsKey("symbols")) {
             JsonArray arr = g["symbols"].as<JsonArray>();
             String prevSymbols[MAX_MULTI_ENTRIES];
-            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) prevSymbols[i] = config.stock_symbols[i];
+            if (state) {
+                for (int i = 0; i < MAX_MULTI_ENTRIES; i++) prevSymbols[i] = config.stock_symbols[i];
+            }
             config.stock_count = 0;
             for (JsonVariant v : arr) {
                 if (config.stock_count < MAX_MULTI_ENTRIES) {
@@ -605,11 +671,14 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
                 }
             }
             if (config.stock_count == 0) { config.stock_symbols[0] = "AAPL"; config.stock_count = 1; }
-            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
-                if (i >= config.stock_count || config.stock_symbols[i] != prevSymbols[i]) {
-                    state.stocks[i].price = NAN;
-                    state.stocks[i].percent_change = NAN;
-                    state.stocks[i].updated = false;
+            if (state) {
+                for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                    if (i >= config.stock_count || config.stock_symbols[i] != prevSymbols[i]) {
+                        state->stocks[i].price = NAN;
+                        state->stocks[i].percent_change = NAN;
+                        state->stocks[i].updated = false;
+                        state->stocks[i].last_success_ms = 0;
+                    }
                 }
             }
         }
@@ -622,7 +691,9 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
         if (g.containsKey("ids")) {
             JsonArray arr = g["ids"].as<JsonArray>();
             int prevIds[MAX_MULTI_ENTRIES];
-            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) prevIds[i] = config.crypto_ids[i];
+            if (state) {
+                for (int i = 0; i < MAX_MULTI_ENTRIES; i++) prevIds[i] = config.crypto_ids[i];
+            }
             config.crypto_count = 0;
             for (JsonVariant v : arr) {
                 if (config.crypto_count < MAX_MULTI_ENTRIES) {
@@ -630,11 +701,14 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
                 }
             }
             if (config.crypto_count == 0) { config.crypto_ids[0] = 90; config.crypto_count = 1; }
-            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
-                if (i >= config.crypto_count || config.crypto_ids[i] != prevIds[i]) {
-                    state.cryptos[i].price_usd = NAN;
-                    state.cryptos[i].percent_change_24h = NAN;
-                    state.cryptos[i].updated = false;
+            if (state) {
+                for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                    if (i >= config.crypto_count || config.crypto_ids[i] != prevIds[i]) {
+                        state->cryptos[i].price_usd = NAN;
+                        state->cryptos[i].percent_change_24h = NAN;
+                        state->cryptos[i].updated = false;
+                        state->cryptos[i].last_success_ms = 0;
+                    }
                 }
             }
         }
@@ -650,9 +724,11 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
             JsonArray arrM = g["multipliers"].as<JsonArray>();
             String prevBases[MAX_MULTI_ENTRIES];
             String prevTargets[MAX_MULTI_ENTRIES];
-            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
-                prevBases[i] = config.currency_bases[i];
-                prevTargets[i] = config.currency_targets[i];
+            if (state) {
+                for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                    prevBases[i] = config.currency_bases[i];
+                    prevTargets[i] = config.currency_targets[i];
+                }
             }
             config.currency_count = 0;
             for (int i = 0; i < (int)arrB.size(); i++) {
@@ -670,10 +746,13 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
                 }
             }
             if (config.currency_count == 0) { config.currency_bases[0] = "usd"; config.currency_targets[0] = "eur"; config.currency_multipliers[0] = 1; config.currency_count = 1; }
-            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
-                if (i >= config.currency_count || config.currency_bases[i] != prevBases[i] || config.currency_targets[i] != prevTargets[i]) {
-                    state.currencies[i].rate = NAN;
-                    state.currencies[i].updated = false;
+            if (state) {
+                for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+                    if (i >= config.currency_count || config.currency_bases[i] != prevBases[i] || config.currency_targets[i] != prevTargets[i]) {
+                        state->currencies[i].rate = NAN;
+                        state->currencies[i].updated = false;
+                        state->currencies[i].last_success_ms = 0;
+                    }
                 }
             }
         }
@@ -686,37 +765,43 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
         if (g.containsKey("code")) config.bambu_code = g["code"].as<String>();
     }
 
+    if (!state) return true;
+
     // Dynamic State Wipes (Triggers data reload)
-    state.calendar.last_fetch_year = -1;
-    state.calendar.count = 0;
+    state->calendar.last_fetch_year = -1;
+    state->calendar.count = 0;
+    state->calendar.last_success_ms = 0;
 
-    state.daylight.last_fetch_yday = -1;
+    state->daylight.last_fetch_yday = -1;
+    state->daylight.last_success_ms = 0;
 
-    state.moon.last_fetch_yday = -1;
-    state.population.last_fetch_yday = -1;
+    state->moon.last_fetch_yday = -1;
+    state->moon.last_success_ms = 0;
+    state->population.last_fetch_yday = -1;
+    state->population.last_success_ms = 0;
 
-    if (!config.show_iss || state.iss.units != config.iss_units) state.iss = IssData();
+    if (!config.show_iss || state->iss.units != config.iss_units) state->iss = IssData();
 
-    if (!config.show_weather) { state.weather.temp = NAN; state.weather.humidity = 0; state.weather.apparent_temperature = NAN; state.weather.wind_speed = NAN; state.weather.last_success_ms = 0; }
-    if (!config.show_aqi) { state.aqi.aqi = -1; state.aqi.pm25 = NAN; state.aqi.pm10 = NAN; state.aqi.no2 = NAN; state.aqi.last_success_ms = 0; }
-    if (!config.show_daylight) { state.daylight.sunrise_mins = -1; state.daylight.sunset_mins = -1; state.daylight.noon_mins = -1; state.daylight.length_mins = -1; state.daylight.last_fetch_yday = -1; }
-    if (!config.show_moon) { state.moon.rise_mins = -1; state.moon.set_mins = -1; state.moon.curphase = "N/A"; state.moon.fracillum = -1; state.moon.last_fetch_yday = -1; }
-    if (!config.show_population) { state.population.world_pop_base = -1; state.population.country_pop_base = -1; state.population.last_fetch_yday = -1; }
-    if (!config.show_pc) { state.pc.cpu_percent = 0; state.pc.net_down_kb = 0; state.pc.mem_percent = 0; state.pc.disk_percent = 0; }
-    if (!config.show_flight) state.flight.invalidateAircraft();
+    if (!config.show_weather) { state->weather.temp = NAN; state->weather.humidity = 0; state->weather.apparent_temperature = NAN; state->weather.wind_speed = NAN; state->weather.last_success_ms = 0; }
+    if (!config.show_aqi) { state->aqi.aqi = -1; state->aqi.pm25 = NAN; state->aqi.pm10 = NAN; state->aqi.no2 = NAN; state->aqi.last_success_ms = 0; }
+    if (!config.show_daylight) { state->daylight.sunrise_mins = -1; state->daylight.sunset_mins = -1; state->daylight.noon_mins = -1; state->daylight.length_mins = -1; state->daylight.last_fetch_yday = -1; state->daylight.last_success_ms = 0; }
+    if (!config.show_moon) { state->moon.rise_mins = -1; state->moon.set_mins = -1; state->moon.curphase = "N/A"; state->moon.fracillum = -1; state->moon.last_fetch_yday = -1; state->moon.last_success_ms = 0; }
+    if (!config.show_population) { state->population.world_pop_base = -1; state->population.country_pop_base = -1; state->population.last_fetch_yday = -1; state->population.last_success_ms = 0; }
+    if (!config.show_pc) { state->pc.cpu_percent = 0; state->pc.net_down_kb = 0; state->pc.mem_percent = 0; state->pc.disk_percent = 0; }
+    if (!config.show_flight) state->flight.invalidateAircraft();
 
     // Array Wipes
     if (!config.show_crypto) {
-        for (int i = 0; i < MAX_MULTI_ENTRIES; i++) { state.cryptos[i].price_usd = NAN; state.cryptos[i].percent_change_24h = NAN; state.cryptos[i].updated = false; }
+        for (int i = 0; i < MAX_MULTI_ENTRIES; i++) { state->cryptos[i].price_usd = NAN; state->cryptos[i].percent_change_24h = NAN; state->cryptos[i].updated = false; state->cryptos[i].last_success_ms = 0; }
     }
     if (!config.show_currency) {
-        for (int i = 0; i < MAX_MULTI_ENTRIES; i++) { state.currencies[i].rate = NAN; state.currencies[i].updated = false; }
+        for (int i = 0; i < MAX_MULTI_ENTRIES; i++) { state->currencies[i].rate = NAN; state->currencies[i].updated = false; state->currencies[i].last_success_ms = 0; }
     }
     if (!config.show_stock) {
-        for (int i = 0; i < MAX_MULTI_ENTRIES; i++) { state.stocks[i].price = NAN; state.stocks[i].percent_change = NAN; state.stocks[i].updated = false; }
+        for (int i = 0; i < MAX_MULTI_ENTRIES; i++) { state->stocks[i].price = NAN; state->stocks[i].percent_change = NAN; state->stocks[i].updated = false; state->stocks[i].last_success_ms = 0; }
     }
 
-    if (!config.show_media) { state.media.status = "stopped"; state.media.name = ""; }
+    if (!config.show_media) { state->media.status = "stopped"; state->media.name = ""; }
 
     return true;
 }

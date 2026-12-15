@@ -68,6 +68,8 @@ jobs:
           ARDUINOJSON_INC="$(find TinytoshESP32/.pio/libdeps -path '*/ArduinoJson/src' -type d -print -quit)"
           diff -u TinytoshESP32/PixelMac.h TinytoshSimulator/PixelMac.h
           c++ -std=c++17 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/aircraft_response_test.cpp -o /tmp/aircraft_response_test && /tmp/aircraft_response_test
+          c++ -std=c++17 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/config_import_test.cpp -o /tmp/config_import_test && /tmp/config_import_test
+          c++ -std=c++17 -Wall -Wextra -I TinytoshESP32 tests/service_retry_test.cpp -o /tmp/service_retry_test && /tmp/service_retry_test
           c++ -std=c++17 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/bambu_report_test.cpp -o /tmp/bambu_report_test && /tmp/bambu_report_test
           c++ -std=c++17 -Wall -Wextra -I TinytoshESP32 tests/bambu_session_test.cpp -o /tmp/bambu_session_test && /tmp/bambu_session_test
           c++ -std=c++17 -Wall -Wextra -I TinytoshESP32 tests/startup_sync_test.cpp -o /tmp/startup_sync_test && /tmp/startup_sync_test

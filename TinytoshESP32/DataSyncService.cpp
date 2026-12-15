@@ -38,71 +38,101 @@ extern StockService stockService;
 extern CryptoService cryptoService;
 extern CurrencyService currencyService;
 
-unsigned long DataSyncService::getGlobalIntervalMs(const Config& config, bool nightModeLatched) const {
-    unsigned long multiplier = nightModeLatched ? NIGHT_INTERVAL_MULTIPLIER : 1;
-    return IntervalLimits::syncIntervalToMs(config.refresh_interval_min, multiplier);
+uint32_t DataSyncService::getEffectiveIntervalMs(int customMin, const Config& config, bool nightModeLatched) const {
+    const unsigned long multiplier = nightModeLatched ? NIGHT_INTERVAL_MULTIPLIER : 1;
+    const int effectiveCustomMin = IntervalLimits::clampCustomSyncMinutes(customMin);
+    const unsigned long minutes = (effectiveCustomMin > 0)
+        ? static_cast<unsigned long>(effectiveCustomMin)
+        : config.refresh_interval_min;
+    return static_cast<uint32_t>(IntervalLimits::syncIntervalToMs(minutes, multiplier));
 }
 
-bool DataSyncService::isFetchDue(unsigned long lastFetch, int customMin, const Config& config, bool nightModeLatched) const {
-    if (lastFetch == 0) {
-        return true;
+void DataSyncService::resetAllSlots() {
+    weatherSlot.reset();
+    aqiSlot.reset();
+    issSlot.reset();
+    flightSlot.reset();
+    daylightSlot.reset();
+    moonSlot.reset();
+    populationSlot.reset();
+    calendarSlot.reset();
+    for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+        stockSlots[i].reset();
+        cryptoSlots[i].reset();
+        currencySlots[i].reset();
     }
-    int effectiveCustomMin = IntervalLimits::clampCustomSyncMinutes(customMin);
-    if (effectiveCustomMin <= 0) {
-        return isGlobalSyncDue(config, nightModeLatched);
-    }
-
-    unsigned long multiplier = nightModeLatched ? NIGHT_INTERVAL_MULTIPLIER : 1;
-    unsigned long intervalMs = IntervalLimits::syncIntervalToMs(static_cast<unsigned long>(effectiveCustomMin), multiplier);
-    return (millis() - lastFetch) > intervalMs;
-}
-
-bool DataSyncService::isGlobalSyncDue(const Config& config, bool nightModeLatched) const {
-    return (millis() - trackers.lastDataUpdate) > getGlobalIntervalMs(config, nightModeLatched);
-}
-
-void DataSyncService::markGlobalSynced() {
-    trackers.lastDataUpdate = millis();
 }
 
 bool DataSyncService::isDue(ScreenType screen, const Config& config, bool nightModeLatched) const {
+    const uint32_t now = millis();
     switch (screen) {
         case SCREEN_WEATHER:
-            return config.show_weather && isFetchDue(trackers.lastWeatherFetch, config.custom_weather_int_min, config, nightModeLatched);
+            return config.show_weather && weatherSlot.isPeriodicDue(now, getEffectiveIntervalMs(config.custom_weather_int_min, config, nightModeLatched), nightModeLatched);
         case SCREEN_AIR_QUALITY:
-            return config.show_aqi && isFetchDue(trackers.lastAqiFetch, config.custom_aqi_int_min, config, nightModeLatched);
+            return config.show_aqi && aqiSlot.isPeriodicDue(now, getEffectiveIntervalMs(config.custom_aqi_int_min, config, nightModeLatched), nightModeLatched);
         case SCREEN_ISS:
-            return config.show_iss && isFetchDue(trackers.lastIssFetch, config.custom_iss_int_min, config, nightModeLatched);
+            return config.show_iss && issSlot.isPeriodicDue(now, getEffectiveIntervalMs(config.custom_iss_int_min, config, nightModeLatched), nightModeLatched);
         case SCREEN_FLIGHT:
-            return config.show_flight && isFetchDue(trackers.lastFlightFetch, config.custom_flight_int_min, config, nightModeLatched);
-        case SCREEN_STOCK:
-            return config.show_stock && isFetchDue(trackers.lastStockFetch, config.custom_stock_int_min, config, nightModeLatched);
-        case SCREEN_CRYPTO:
-            return config.show_crypto && isFetchDue(trackers.lastCryptoFetch, config.custom_crypto_int_min, config, nightModeLatched);
-        case SCREEN_CURRENCY:
-            return config.show_currency && isFetchDue(trackers.lastCurrencyFetch, config.custom_currency_int_min, config, nightModeLatched);
+            return config.show_flight && flightSlot.isPeriodicDue(now, getEffectiveIntervalMs(config.custom_flight_int_min, config, nightModeLatched), nightModeLatched);
+        case SCREEN_STOCK: {
+            if (!config.show_stock) return false;
+            const uint32_t intervalMs = getEffectiveIntervalMs(config.custom_stock_int_min, config, nightModeLatched);
+            const int count = min(config.stock_count, MAX_MULTI_ENTRIES);
+            for (int i = 0; i < count; i++) {
+                if (stockSlots[i].isPeriodicDue(now, intervalMs, nightModeLatched)) return true;
+            }
+            return false;
+        }
+        case SCREEN_CRYPTO: {
+            if (!config.show_crypto) return false;
+            const uint32_t intervalMs = getEffectiveIntervalMs(config.custom_crypto_int_min, config, nightModeLatched);
+            const int count = min(config.crypto_count, MAX_MULTI_ENTRIES);
+            for (int i = 0; i < count; i++) {
+                if (cryptoSlots[i].isPeriodicDue(now, intervalMs, nightModeLatched)) return true;
+            }
+            return false;
+        }
+        case SCREEN_CURRENCY: {
+            if (!config.show_currency) return false;
+            const uint32_t intervalMs = getEffectiveIntervalMs(config.custom_currency_int_min, config, nightModeLatched);
+            const int count = min(config.currency_count, MAX_MULTI_ENTRIES);
+            for (int i = 0; i < count; i++) {
+                if (currencySlots[i].isPeriodicDue(now, intervalMs, nightModeLatched)) return true;
+            }
+            return false;
+        }
         default:
             return false;
     }
 }
 
 void DataSyncService::markFetched(ScreenType screen) {
-    unsigned long now = millis();
+    const uint32_t now = millis();
     switch (screen) {
-        case SCREEN_WEATHER: trackers.lastWeatherFetch = now; break;
-        case SCREEN_AIR_QUALITY: trackers.lastAqiFetch = now; break;
-        case SCREEN_ISS: trackers.lastIssFetch = now; break;
-        case SCREEN_FLIGHT: trackers.lastFlightFetch = now; break;
-        case SCREEN_STOCK: trackers.lastStockFetch = now; break;
-        case SCREEN_CRYPTO: trackers.lastCryptoFetch = now; break;
-        case SCREEN_CURRENCY: trackers.lastCurrencyFetch = now; break;
+        case SCREEN_WEATHER: weatherSlot.markSuccess(now); break;
+        case SCREEN_AIR_QUALITY: aqiSlot.markSuccess(now); break;
+        case SCREEN_ISS: issSlot.markSuccess(now); break;
+        case SCREEN_FLIGHT: flightSlot.markSuccess(now); break;
+        case SCREEN_DAYLIGHT: daylightSlot.markSuccess(now); break;
+        case SCREEN_MOON: moonSlot.markSuccess(now); break;
+        case SCREEN_POPULATION: populationSlot.markSuccess(now); break;
+        case SCREEN_CALENDAR: calendarSlot.markSuccess(now); break;
+        case SCREEN_STOCK:
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) stockSlots[i].markSuccess(now);
+            break;
+        case SCREEN_CRYPTO:
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) cryptoSlots[i].markSuccess(now);
+            break;
+        case SCREEN_CURRENCY:
+            for (int i = 0; i < MAX_MULTI_ENTRIES; i++) currencySlots[i].markSuccess(now);
+            break;
         default: break;
     }
 }
 
 void DataSyncService::requestImmediateBackgroundSync(bool refreshLocationAndTime) {
     configGeneration.fetch_add(1);
-    trackers = FetchTrackers{};
+    resetAllSlots();
     plan.request(refreshLocationAndTime);
 }
 
@@ -124,13 +154,16 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
         return;
     }
 
+    const uint32_t now = millis();
     if (job->wifiOffline) {
-        plan.retry(millis());
+        plan.retry(now);
         delete job;
         return;
     }
 
-    plan.completed(millis(), state.config.show_flight, job->anyFailed);
+    // Per-service and per-item retries are tracked independently via ServiceRetry::Slot
+    // so a failing endpoint backs off without blocking unrelated services.
+    plan.completed(now, state.config.show_flight, false);
 
     if (job->locationUpdated) {
         bool changed = (state.config.city != job->config.city) ||
@@ -150,52 +183,112 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
         }
     }
 
-    if (job->updatedDaylight) state.daylight = job->daylight;
-    if (job->updatedMoon) state.moon = job->moon;
-    if (job->updatedPopulation) state.population = job->population;
-    if (job->updatedCalendar) state.calendar = job->calendar;
-    if (job->updatedWeather) {
-        state.weather = job->weather;
-        state.weather.last_success_ms = millis();
-        markFetched(SCREEN_WEATHER);
-    }
-    if (job->updatedAqi) {
-        state.aqi = job->aqi;
-        state.aqi.last_success_ms = millis();
-        markFetched(SCREEN_AIR_QUALITY);
-    }
-    if (job->updatedIss) {
-        state.iss = job->iss;
-        markFetched(SCREEN_ISS);
-    }
-    if (job->updatedFlight) {
-        state.flight = job->flight;
-        state.flight.last_success_ms = millis();
-        markFetched(SCREEN_FLIGHT);
-    }
-    if (job->doStock) {
-        int count = min(state.config.stock_count, MAX_MULTI_ENTRIES);
-        for (int i = 0; i < count; i++) {
-            if (job->updatedStock[i]) state.stocks[i] = job->stocks[i];
+    if (job->doDaylight) {
+        if (job->updatedDaylight) {
+            state.daylight = job->daylight;
+            state.daylight.last_success_ms = now;
+            daylightSlot.markSuccess(now);
+        } else {
+            daylightSlot.markFailure(now);
         }
-        if (job->allStocksOk) markFetched(SCREEN_STOCK);
     }
-    if (job->doCrypto) {
-        int count = min(state.config.crypto_count, MAX_MULTI_ENTRIES);
-        for (int i = 0; i < count; i++) {
-            if (job->updatedCrypto[i]) state.cryptos[i] = job->cryptos[i];
+    if (job->doMoon) {
+        if (job->updatedMoon) {
+            state.moon = job->moon;
+            state.moon.last_success_ms = now;
+            moonSlot.markSuccess(now);
+        } else {
+            moonSlot.markFailure(now);
         }
-        if (job->allCryptosOk) markFetched(SCREEN_CRYPTO);
     }
-    if (job->doCurrency) {
-        int count = min(state.config.currency_count, MAX_MULTI_ENTRIES);
-        for (int i = 0; i < count; i++) {
-            if (job->updatedCurrency[i]) state.currencies[i] = job->currencies[i];
+    if (job->doPopulation) {
+        if (job->updatedPopulation) {
+            state.population = job->population;
+            state.population.last_success_ms = now;
+            populationSlot.markSuccess(now);
+        } else {
+            populationSlot.markFailure(now);
         }
-        if (job->allCurrenciesOk) markFetched(SCREEN_CURRENCY);
     }
-    if (job->dueGlobalAtStart) {
-        markGlobalSynced();
+    if (job->doCalendar) {
+        if (job->updatedCalendar) {
+            state.calendar = job->calendar;
+            state.calendar.last_success_ms = now;
+            calendarSlot.markSuccess(now);
+        } else {
+            calendarSlot.markFailure(now);
+        }
+    }
+    if (job->doWeather) {
+        if (job->updatedWeather) {
+            state.weather = job->weather;
+            state.weather.last_success_ms = now;
+            weatherSlot.markSuccess(now);
+        } else {
+            weatherSlot.markFailure(now);
+        }
+    }
+    if (job->doAqi) {
+        if (job->updatedAqi) {
+            state.aqi = job->aqi;
+            state.aqi.last_success_ms = now;
+            aqiSlot.markSuccess(now);
+        } else {
+            aqiSlot.markFailure(now);
+        }
+    }
+    if (job->doIss) {
+        if (job->updatedIss) {
+            state.iss = job->iss;
+            issSlot.markSuccess(now);
+        } else {
+            issSlot.markFailure(now);
+        }
+    }
+    if (job->doFlight) {
+        if (job->updatedFlight) {
+            state.flight = job->flight;
+            state.flight.last_success_ms = now;
+            flightSlot.markSuccess(now);
+        } else {
+            flightSlot.markFailure(now);
+        }
+    }
+
+    const int stockCount = min(state.config.stock_count, MAX_MULTI_ENTRIES);
+    for (int i = 0; i < stockCount; i++) {
+        if (!job->doStockItem[i]) continue;
+        if (job->updatedStock[i]) {
+            state.stocks[i] = job->stocks[i];
+            state.stocks[i].last_success_ms = now;
+            stockSlots[i].markSuccess(now);
+        } else {
+            stockSlots[i].markFailure(now);
+        }
+    }
+
+    const int cryptoCount = min(state.config.crypto_count, MAX_MULTI_ENTRIES);
+    for (int i = 0; i < cryptoCount; i++) {
+        if (!job->doCryptoItem[i]) continue;
+        if (job->updatedCrypto[i]) {
+            state.cryptos[i] = job->cryptos[i];
+            state.cryptos[i].last_success_ms = now;
+            cryptoSlots[i].markSuccess(now);
+        } else {
+            cryptoSlots[i].markFailure(now);
+        }
+    }
+
+    const int currencyCount = min(state.config.currency_count, MAX_MULTI_ENTRIES);
+    for (int i = 0; i < currencyCount; i++) {
+        if (!job->doCurrencyItem[i]) continue;
+        if (job->updatedCurrency[i]) {
+            state.currencies[i] = job->currencies[i];
+            state.currencies[i].last_success_ms = now;
+            currencySlots[i].markSuccess(now);
+        } else {
+            currencySlots[i].markFailure(now);
+        }
     }
 
     delete job;
@@ -204,47 +297,108 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
 void DataSyncService::maybeStartBackgroundSync(AppState& state, bool nightModeLatched) {
     if (isBackgroundSyncRunning.load() || otaActive.load()) return;
     if (completedJob.load() != nullptr) return;
-    if (!plan.ready(millis())) return;
+    const uint32_t now = millis();
+    if (!plan.ready(now)) return;
+
     const bool flightOnly = plan.flightOnly();
-    const bool dueGlobal = plan.full() || (!flightOnly && isGlobalSyncDue(state.config, nightModeLatched));
+    const bool fullRun = plan.full();
+    const uint32_t globalIntervalMs = getEffectiveIntervalMs(-1, state.config, nightModeLatched);
+
     const bool doWeather = !flightOnly && isDue(SCREEN_WEATHER, state.config, nightModeLatched);
     const bool doAqi = !flightOnly && isDue(SCREEN_AIR_QUALITY, state.config, nightModeLatched);
     const bool doIss = !flightOnly && isDue(SCREEN_ISS, state.config, nightModeLatched);
-    const bool doFlight = !plan.full() && isDue(SCREEN_FLIGHT, state.config, nightModeLatched);
-    const bool doStock = !flightOnly && isDue(SCREEN_STOCK, state.config, nightModeLatched);
-    const bool doCrypto = !flightOnly && isDue(SCREEN_CRYPTO, state.config, nightModeLatched);
-    const bool doCurrency = !flightOnly && isDue(SCREEN_CURRENCY, state.config, nightModeLatched);
+    const bool doFlight = !fullRun && isDue(SCREEN_FLIGHT, state.config, nightModeLatched);
 
-    bool anyScreenDue = dueGlobal || doWeather || doAqi || doIss || doFlight || doStock || doCrypto || doCurrency;
+    bool doStockItem[MAX_MULTI_ENTRIES] = {};
+    bool anyStock = false;
+    if (!flightOnly && state.config.show_stock) {
+        const uint32_t intervalMs = getEffectiveIntervalMs(state.config.custom_stock_int_min, state.config, nightModeLatched);
+        const int count = min(state.config.stock_count, MAX_MULTI_ENTRIES);
+        for (int i = 0; i < count; i++) {
+            doStockItem[i] = stockSlots[i].isPeriodicDue(now, intervalMs, nightModeLatched);
+            anyStock = anyStock || doStockItem[i];
+        }
+    }
 
-    // Refresh the date-dependent screens once when NTP catches up after boot.
+    bool doCryptoItem[MAX_MULTI_ENTRIES] = {};
+    bool anyCrypto = false;
+    if (!flightOnly && state.config.show_crypto) {
+        const uint32_t intervalMs = getEffectiveIntervalMs(state.config.custom_crypto_int_min, state.config, nightModeLatched);
+        const int count = min(state.config.crypto_count, MAX_MULTI_ENTRIES);
+        for (int i = 0; i < count; i++) {
+            doCryptoItem[i] = cryptoSlots[i].isPeriodicDue(now, intervalMs, nightModeLatched);
+            anyCrypto = anyCrypto || doCryptoItem[i];
+        }
+    }
+
+    bool doCurrencyItem[MAX_MULTI_ENTRIES] = {};
+    bool anyCurrency = false;
+    if (!flightOnly && state.config.show_currency) {
+        const uint32_t intervalMs = getEffectiveIntervalMs(state.config.custom_currency_int_min, state.config, nightModeLatched);
+        const int count = min(state.config.currency_count, MAX_MULTI_ENTRIES);
+        for (int i = 0; i < count; i++) {
+            doCurrencyItem[i] = currencySlots[i].isPeriodicDue(now, intervalMs, nightModeLatched);
+            anyCurrency = anyCurrency || doCurrencyItem[i];
+        }
+    }
+
     struct tm timeinfo;
-    if (!anyScreenDue && !(dateSyncPending.load() && TimeService::tryGetLocalTime(timeinfo))) return;
+    const bool hasLocalDate = !flightOnly && TimeService::tryGetLocalTime(timeinfo);
+    bool doDaylight = false;
+    bool doMoon = false;
+    bool doPopulation = false;
+    bool doCalendar = false;
+    if (hasLocalDate) {
+        const int current_year = timeinfo.tm_year + 1900;
+        const int current_yday = timeinfo.tm_yday;
+        if (state.config.show_daylight) {
+            doDaylight = daylightSlot.isDailyDue(now, state.daylight.last_fetch_yday == current_yday, globalIntervalMs, nightModeLatched);
+        }
+        if (state.config.show_moon) {
+            doMoon = moonSlot.isDailyDue(now, state.moon.last_fetch_yday == current_yday, globalIntervalMs, nightModeLatched);
+        }
+        if (state.config.show_population) {
+            doPopulation = populationSlot.isDailyDue(now, state.population.last_fetch_yday == current_yday, globalIntervalMs, nightModeLatched);
+        }
+        if (state.config.show_calendar && state.config.calendar_show_holidays) {
+            doCalendar = calendarSlot.isDailyDue(now, state.calendar.last_fetch_year == current_year, globalIntervalMs, nightModeLatched);
+        }
+    }
+
+    const bool anyScreenDue = fullRun || doDaylight || doMoon || doPopulation || doCalendar ||
+                              doWeather || doAqi || doIss || doFlight ||
+                              anyStock || anyCrypto || anyCurrency;
+    if (!anyScreenDue && !(dateSyncPending.load() && hasLocalDate)) return;
 
     PendingBgJob* job = new (std::nothrow) PendingBgJob();
     if (!job) {
         Serial.println("Background Task: Out of memory allocating sync snapshot.");
-        plan.retry(millis());
+        plan.retry(now);
         return;
     }
 
     job->generation = configGeneration.load();
     job->config = state.config;
     job->nightModeLatched = nightModeLatched;
-    job->dueGlobalAtStart = dueGlobal;
     job->refreshLocationAndTime = plan.refreshTime();
     job->flightOnly = flightOnly;
     job->prevDaylightYday = state.daylight.last_fetch_yday;
     job->prevMoonYday = state.moon.last_fetch_yday;
     job->prevPopYday = state.population.last_fetch_yday;
     job->prevCalYear = state.calendar.last_fetch_year;
+    job->doDaylight = doDaylight;
+    job->doMoon = doMoon;
+    job->doPopulation = doPopulation;
+    job->doCalendar = doCalendar;
     job->doWeather = doWeather;
     job->doAqi = doAqi;
     job->doIss = doIss;
     job->doFlight = doFlight;
-    job->doStock = doStock;
-    job->doCrypto = doCrypto;
-    job->doCurrency = doCurrency;
+    for (int i = 0; i < MAX_MULTI_ENTRIES; i++) {
+        job->doStockItem[i] = doStockItem[i];
+        job->doCryptoItem[i] = doCryptoItem[i];
+        job->doCurrencyItem[i] = doCurrencyItem[i];
+    }
 
     // Preserve previous state for incremental fields (ISS direction, Flight ADSBDB cache, Population partial)
     if (doIss) job->iss = state.iss;
@@ -261,7 +415,7 @@ void DataSyncService::maybeStartBackgroundSync(AppState& state, bool nightModeLa
         bambuService.resumeTlsAfterSync();
         delete job;
         inFlightJob = nullptr;
-        plan.retry(millis());
+        plan.retry(now);
         isBackgroundSyncRunning.store(false);
     }
 }
@@ -312,21 +466,27 @@ void DataSyncService::runBackgroundSyncBody() {
     const bool hasLocalDate = !job->flightOnly && TimeService::tryGetLocalTime(timeinfo);
     if (!job->flightOnly) dateSyncPending.store(!hasLocalDate);
     if (hasLocalDate) {
-        int current_year = timeinfo.tm_year + 1900;
-        int current_yday = timeinfo.tm_yday;
-        if (config.show_daylight && job->prevDaylightYday != current_yday) {
+        const int current_year = timeinfo.tm_year + 1900;
+        const int current_yday = timeinfo.tm_yday;
+        if (job->refreshLocationAndTime) {
+            if (config.show_daylight && job->prevDaylightYday != current_yday) job->doDaylight = true;
+            if (config.show_moon && job->prevMoonYday != current_yday) job->doMoon = true;
+            if (config.show_population && job->prevPopYday != current_yday) job->doPopulation = true;
+            if (config.show_calendar && config.calendar_show_holidays && job->prevCalYear != current_year) job->doCalendar = true;
+        }
+        if (job->doDaylight && config.show_daylight && job->prevDaylightYday != current_yday) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
             if (daylightService.fetchDaylight(config, job->daylight)) job->updatedDaylight = true;
         }
-        if (config.show_moon && job->prevMoonYday != current_yday) {
+        if (job->doMoon && config.show_moon && job->prevMoonYday != current_yday) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
             if (moonService.fetchMoon(config, job->moon)) job->updatedMoon = true;
         }
-        if (config.show_population && job->prevPopYday != current_yday) {
+        if (job->doPopulation && config.show_population && job->prevPopYday != current_yday) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
             if (populationService.fetchPopulation(config, job->population)) job->updatedPopulation = true;
         }
-        if (config.show_calendar && config.calendar_show_holidays && job->prevCalYear != current_year) {
+        if (job->doCalendar && config.show_calendar && config.calendar_show_holidays && job->prevCalYear != current_year) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
             calendarService.fetchHolidays(config.country_code, job->calendar);
             if (job->calendar.last_fetch_year == current_year) job->updatedCalendar = true;
@@ -337,75 +497,52 @@ void DataSyncService::runBackgroundSyncBody() {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
         if (weatherService.fetchWeather(config, job->weather, TimeService::getCurrentTime(config.time_format))) {
             job->updatedWeather = true;
-        } else {
-            job->anyFailed = true;
         }
     }
     if (job->doAqi) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
         if (airQualityService.fetchAirQuality(config, job->aqi)) {
             job->updatedAqi = true;
-        } else {
-            job->anyFailed = true;
         }
     }
     if (job->doIss) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
         if (issService.fetchIss(config, job->iss)) {
             job->updatedIss = true;
-        } else {
-            job->anyFailed = true;
         }
     }
     if (job->doFlight) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
         if (flightService.fetchFlights(config, job->flight)) {
             job->updatedFlight = true;
-        } else {
-            job->anyFailed = true;
         }
     }
-    if (job->doStock) {
-        int count = min(config.stock_count, MAX_MULTI_ENTRIES);
-        bool allOk = true;
-        for (int i = 0; i < count; i++) {
-            BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
-            if (stockService.fetchStock(config.stock_symbols[i], job->stocks[i])) {
-                job->updatedStock[i] = true;
-            } else {
-                allOk = false;
-                job->anyFailed = true;
-            }
+
+    const int stockCount = min(config.stock_count, MAX_MULTI_ENTRIES);
+    for (int i = 0; i < stockCount; i++) {
+        if (!job->doStockItem[i]) continue;
+        BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        if (stockService.fetchStock(config.stock_symbols[i], job->stocks[i])) {
+            job->updatedStock[i] = true;
         }
-        job->allStocksOk = allOk;
     }
-    if (job->doCrypto) {
-        int count = min(config.crypto_count, MAX_MULTI_ENTRIES);
-        bool allOk = true;
-        for (int i = 0; i < count; i++) {
-            BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
-            if (cryptoService.fetchPrice(config.crypto_ids[i], job->cryptos[i])) {
-                job->updatedCrypto[i] = true;
-            } else {
-                allOk = false;
-                job->anyFailed = true;
-            }
+
+    const int cryptoCount = min(config.crypto_count, MAX_MULTI_ENTRIES);
+    for (int i = 0; i < cryptoCount; i++) {
+        if (!job->doCryptoItem[i]) continue;
+        BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        if (cryptoService.fetchPrice(config.crypto_ids[i], job->cryptos[i])) {
+            job->updatedCrypto[i] = true;
         }
-        job->allCryptosOk = allOk;
     }
-    if (job->doCurrency) {
-        int count = min(config.currency_count, MAX_MULTI_ENTRIES);
-        bool allOk = true;
-        for (int i = 0; i < count; i++) {
-            BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
-            if (currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], job->currencies[i])) {
-                job->updatedCurrency[i] = true;
-            } else {
-                allOk = false;
-                job->anyFailed = true;
-            }
+
+    const int currencyCount = min(config.currency_count, MAX_MULTI_ENTRIES);
+    for (int i = 0; i < currencyCount; i++) {
+        if (!job->doCurrencyItem[i]) continue;
+        BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        if (currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], job->currencies[i])) {
+            job->updatedCurrency[i] = true;
         }
-        job->allCurrenciesOk = allOk;
     }
 
     BackgroundNetwork::sampleStack(BackgroundNetwork::syncStack);

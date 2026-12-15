@@ -211,6 +211,7 @@ struct CalendarData {
   Holiday items[30];
   int count = 0;
   int last_fetch_year = -1;
+  unsigned long last_success_ms = 0;
 };
 
 struct WeatherData {
@@ -249,6 +250,7 @@ struct DaylightData {
   int noon_mins = -1;
   int length_mins = -1;
   int last_fetch_yday = -1;
+  unsigned long last_success_ms = 0;
 };
 
 struct MoonData {
@@ -257,6 +259,7 @@ struct MoonData {
   int rise_mins = -1;
   int set_mins = -1;
   int last_fetch_yday = -1;
+  unsigned long last_success_ms = 0;
 };
 
 struct IssData {
@@ -283,6 +286,7 @@ struct PopulationData {
   int country_year = -1;
   
   int last_fetch_yday = -1;
+  unsigned long last_success_ms = 0;
 };
 
 struct StockData {
@@ -292,6 +296,7 @@ struct StockData {
   float previous_close = NAN;
   float percent_change = NAN;
   bool updated = false;
+  unsigned long last_success_ms = 0;
 };
 
 struct CryptoData {
@@ -300,6 +305,7 @@ struct CryptoData {
   float price_usd = NAN;
   float percent_change_24h = NAN;
   bool updated = false;
+  unsigned long last_success_ms = 0;
 };
 
 struct CurrencyData {
@@ -308,6 +314,7 @@ struct CurrencyData {
   float rate = NAN;
   String date;
   bool updated = false;
+  unsigned long last_success_ms = 0;
 };
 
 struct PcStats {
@@ -340,6 +347,7 @@ struct BambuData {
   String file_name = "None";
   int fan_part = 0;
   int fan_aux = 0;
+  unsigned long last_success_ms = 0;
 };
 
 struct FlightAircraft {

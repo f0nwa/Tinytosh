@@ -242,3 +242,38 @@ header { position: relative; }
 @media (max-width: 600px) {
     .site-lang-switch { position: static; margin-bottom: 12px; }
 }
+
+/* Web Serial stale-port helper */
+.serial-reset-bar {
+    margin-top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    font-size: 0.84rem;
+    color: var(--text-muted);
+}
+.btn-link-subtle {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+}
+.btn-link-subtle:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+}
+.serial-reset-hint {
+    flex: 1 1 260px;
+    line-height: 1.4;
+}
+.serial-reset-status {
+    flex-basis: 100%;
+    color: var(--accent);
+    font-size: 0.82rem;
+}

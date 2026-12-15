@@ -3,14 +3,13 @@
 
 #include <atomic>
 #include <cstdint>
+#include "ServiceRetry.h"
 #include "SyncPlan.h"
 
 #include "structs.h"
 
 class DataSyncService {
 public:
-    bool isGlobalSyncDue(const Config& config, bool nightModeLatched) const;
-    void markGlobalSynced();
     bool isDue(ScreenType screen, const Config& config, bool nightModeLatched) const;
     void markFetched(ScreenType screen);
     void requestImmediateBackgroundSync(bool refreshLocationAndTime = true);
@@ -25,25 +24,27 @@ private:
         uint32_t generation = 0;
         Config config;
         bool nightModeLatched = false;
-        bool dueGlobalAtStart = false;
         bool refreshLocationAndTime = false;
         bool locationUpdated = false;
         bool wifiOffline = false;
-        bool anyFailed = false;
 
         int prevDaylightYday = -1;
         int prevMoonYday = -1;
         int prevPopYday = -1;
         int prevCalYear = -1;
 
+        bool doDaylight = false;
+        bool doMoon = false;
+        bool doPopulation = false;
+        bool doCalendar = false;
         bool doWeather = false;
         bool doAqi = false;
         bool doIss = false;
         bool doFlight = false;
         bool flightOnly = false;
-        bool doStock = false;
-        bool doCrypto = false;
-        bool doCurrency = false;
+        bool doStockItem[MAX_MULTI_ENTRIES] = {};
+        bool doCryptoItem[MAX_MULTI_ENTRIES] = {};
+        bool doCurrencyItem[MAX_MULTI_ENTRIES] = {};
 
         bool updatedDaylight = false;
         bool updatedMoon = false;
@@ -53,9 +54,6 @@ private:
         bool updatedAqi = false;
         bool updatedIss = false;
         bool updatedFlight = false;
-        bool allStocksOk = false;
-        bool allCryptosOk = false;
-        bool allCurrenciesOk = false;
         bool updatedStock[MAX_MULTI_ENTRIES] = {};
         bool updatedCrypto[MAX_MULTI_ENTRIES] = {};
         bool updatedCurrency[MAX_MULTI_ENTRIES] = {};
@@ -73,9 +71,19 @@ private:
         CurrencyData currencies[MAX_MULTI_ENTRIES];
     };
 
-    static const int NIGHT_INTERVAL_MULTIPLIER = 10;
+    static const int NIGHT_INTERVAL_MULTIPLIER = ServiceRetry::NIGHT_MULTIPLIER;
 
-    FetchTrackers trackers;
+    ServiceRetry::Slot weatherSlot;
+    ServiceRetry::Slot aqiSlot;
+    ServiceRetry::Slot issSlot;
+    ServiceRetry::Slot flightSlot;
+    ServiceRetry::Slot daylightSlot;
+    ServiceRetry::Slot moonSlot;
+    ServiceRetry::Slot populationSlot;
+    ServiceRetry::Slot calendarSlot;
+    ServiceRetry::Slot stockSlots[MAX_MULTI_ENTRIES];
+    ServiceRetry::Slot cryptoSlots[MAX_MULTI_ENTRIES];
+    ServiceRetry::Slot currencySlots[MAX_MULTI_ENTRIES];
 
     std::atomic<bool> isBackgroundSyncRunning{false};
     std::atomic<bool> otaActive{false};
@@ -85,8 +93,8 @@ private:
     PendingBgJob* inFlightJob = nullptr;
     SyncPlan plan;
 
-    unsigned long getGlobalIntervalMs(const Config& config, bool nightModeLatched) const;
-    bool isFetchDue(unsigned long lastFetch, int customMin, const Config& config, bool nightModeLatched) const;
+    uint32_t getEffectiveIntervalMs(int customMin, const Config& config, bool nightModeLatched) const;
+    void resetAllSlots();
 
     static void backgroundSyncTaskTrampoline(void* parameter);
     void runBackgroundSyncBody();

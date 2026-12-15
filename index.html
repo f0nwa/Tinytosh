@@ -263,6 +263,12 @@
                         <button slot="activate" class="btn" data-i18n="t85">Connect & Flash Device</button>
                     </esp-web-install-button>
 
+                    <div class="serial-reset-bar" id="serial-reset-bar">
+                        <button type="button" class="btn-link-subtle" id="btn-reset-serial" data-i18n="t85_reset">Reset saved port</button>
+                        <span class="serial-reset-hint" data-i18n="t85_hint">If you see "Failed to open serial port" (common on macOS after reboot), close other tabs / TinytoshPC and click Reset saved port.</span>
+                        <span class="serial-reset-status" id="serial-reset-status" aria-live="polite"></span>
+                    </div>
+
                     <hr class="step-divider">
 
                     <h3 class="step-subtitle" data-i18n="t86">Manual Installation</h3>

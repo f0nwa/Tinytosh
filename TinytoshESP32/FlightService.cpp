@@ -181,7 +181,7 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
 void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* outOriginCity, String* outDestCity) {
     String payload;
     {
-        DynamicJsonDocument reqDoc(1536);
+        DynamicJsonDocument reqDoc(768);
         JsonArray planes = reqDoc.createNestedArray("planes");
 
         for (int i = 0; i < count; i++) {
@@ -215,35 +215,16 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
         return;
     }
 
-    DynamicJsonDocument routeFilter(384);
-    routeFilter[0]["callsign"] = true;
-    routeFilter[0]["airline_code"] = true;
-    routeFilter[0]["_airports"][0]["iata"] = true;
-    routeFilter[0]["_airports"][0]["icao"] = true;
-    routeFilter[0]["_airports"][0]["countryiso2"] = true;
-    routeFilter[0]["_airports"][0]["location"] = true;
-
-    DynamicJsonDocument doc(8192);
-    DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(routeFilter));
-    http.end();
-    if (error) {
-        Serial.printf("FlightService: Route JSON parsing failed: %s\n", error.c_str());
-        return;
-    }
-
-    JsonArray routes = doc.as<JsonArray>();
-    if (routes.isNull()) return;
-
-    Serial.printf("FlightService: Received %d route record(s).\n", routes.size());
-
-    for (JsonObject route : routes) {
+    int received = 0;
+    const bool ok = AircraftResponse::readRoutes(http.getStream(), [&](JsonObject route) {
+        received++;
         String callsign = route["callsign"].isNull() ? "" : route["callsign"].as<String>();
         callsign.trim();
         callsign.toUpperCase();
-        if (callsign.length() == 0) continue;
+        if (callsign.length() == 0) return;
 
         JsonArray airports = route["_airports"].as<JsonArray>();
-        if (airports.isNull() || airports.size() < 2) continue;
+        if (airports.isNull() || airports.size() < 2) return;
 
         JsonObject origin = airports[0];
         JsonObject destination = airports[airports.size() - 1];
@@ -272,7 +253,14 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
             }
             break;
         }
+    });
+    http.end();
+    if (!ok) {
+        Serial.println("FlightService: Route JSON parsing failed.");
+        return;
     }
+
+    Serial.printf("FlightService: Received %d route record(s).\n", received);
 
     int matched = 0;
     for (int i = 0; i < count; i++) {
@@ -305,11 +293,11 @@ void FlightService::fetchAircraftDetails(const String& icao24, String& outManufa
         return;
     }
 
-    DynamicJsonDocument detailsFilter(128);
+    StaticJsonDocument<128> detailsFilter;
     detailsFilter["response"]["aircraft"]["manufacturer"] = true;
     detailsFilter["response"]["aircraft"]["type"] = true;
 
-    DynamicJsonDocument doc(1024);
+    DynamicJsonDocument doc(512);
     DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(detailsFilter));
     http.end();
     if (error) {

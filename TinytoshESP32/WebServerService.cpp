@@ -9,6 +9,7 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 
+#include "ConfigImport.h"
 #include "ConfigManager.h"
 #include "BambuService.h"
 #include "BackgroundNetwork.h"
@@ -1559,57 +1560,42 @@ void WebServerService::handleConfigImport() {
     server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Body not received\"}");
     return;
   }
-  String body = server.arg("plain");
-  if (body.length() < 2 || body.length() > 8192) {
-    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid file size\"}");
-    return;
-  }
-
-  DynamicJsonDocument doc(8192);
-  DeserializationError err = deserializeJson(doc, body);
-  if (err || !doc.is<JsonObject>()) {
-    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
-    return;
-  }
-
-  JsonObject cfgObj = doc.as<JsonObject>();
-  if (doc.containsKey("config") && doc["config"].is<JsonObject>()) {
-    cfgObj = doc["config"].as<JsonObject>();
-  }
-
-  static const char* kSections[] = {
-    "hardware", "general", "theme", "night", "screens", "calendar",
-    "weather", "aqi", "daylight", "moon", "iss", "flight",
-    "population", "stocks", "crypto", "currency", "printer"
-  };
-  bool hasKnownSection = false;
-  for (const char* sec : kSections) {
-    if (cfgObj.containsKey(sec) && cfgObj[sec].is<JsonObject>()) {
-      hasKnownSection = true;
-      break;
+  Config nextConfig = state->config;
+  {
+    String body = server.arg("plain");
+    if (!ConfigImport::isValidBodySize(body.length())) {
+      server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid file size\"}");
+      return;
     }
-  }
-  if (!hasKnownSection) {
-    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Not a Tinytosh config file\"}");
-    return;
-  }
 
-  Config prevConfig = state->config;
-  if (!JsonSerializer::parseConfigObject(cfgObj, *state)) {
-    state->config = prevConfig;
-    server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Failed to parse config\"}");
-    return;
+    DynamicJsonDocument doc(ConfigImport::IMPORT_DOC_CAPACITY);
+    JsonObject cfgObj;
+    ConfigImport::ExtractStatus status =
+        ConfigImport::extractConfigObject(&body[0], body.length(), doc, cfgObj);
+    if (status == ConfigImport::ExtractStatus::InvalidJson) {
+      server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Invalid JSON\"}");
+      return;
+    }
+    if (status == ConfigImport::ExtractStatus::NoKnownSection) {
+      server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Not a Tinytosh config file\"}");
+      return;
+    }
+    if (status != ConfigImport::ExtractStatus::Ok ||
+        !JsonSerializer::parseConfigObject(cfgObj, nextConfig)) {
+      server.send(HTTP_BAD_REQUEST, "application/json", "{\"ok\":false,\"error\":\"Failed to parse config\"}");
+      return;
+    }
   }
 
   extern ConfigManager configManager;
-  if (!configManager.saveConfig(state->config)) {
-    state->config = prevConfig;
+  if (!configManager.saveConfig(nextConfig)) {
     server.send(500, "application/json", "{\"ok\":false,\"error\":\"Failed to save config to NVS\"}");
     return;
   }
 
+  state->config = nextConfig;
   extern DisplayService displayService;
-  bool ru = DisplayI18n::isRussian(state->config.display_lang.c_str());
+  bool ru = DisplayI18n::isRussian(nextConfig.display_lang.c_str());
   displayService.showOLEDStatus({"\n", ru ? "Настройки" : "Settings", ru ? "загружены!" : "imported!", "\n", ru ? "Перезагрузка..." : "Rebooting..."}, true);
 
   server.send(HTTP_OK, "application/json", "{\"ok\":true}");
@@ -1630,7 +1616,9 @@ void WebServerService::handleSave() {
   String body = server.arg("plain");
   Config prevConfig = state->config;
   
-  if (JsonSerializer::parseConfig(body.c_str(), *state)) {
+  bool parsed = JsonSerializer::parseConfig(body.c_str(), *state);
+  body = "";
+  if (parsed) {
     extern ConfigManager configManager;
     if (!configManager.saveConfig(state->config)) {
       state->config = prevConfig;

@@ -14,14 +14,14 @@ void ConfigManager::loadConfig(Config& config) {
   }
 
   if (json.length() > 0) {
-      AppState tempState;
-      tempState.config = config;
-      if (JsonSerializer::parseConfig(json.c_str(), tempState)) {
-          config = tempState.config;
+      Config tempConfig = config;
+      if (JsonSerializer::parseConfig(json.c_str(), tempConfig)) {
+          config = tempConfig;
           Serial.println("ConfigManager: Configuration loaded from NVS JSON.");
           return;
       }
       Serial.println("ConfigManager: Stored cfg_json is invalid. Resetting to defaults.");
+      json = "";
   } else {
       Serial.println("ConfigManager: No JSON found. Initializing fresh defaults.");
   }

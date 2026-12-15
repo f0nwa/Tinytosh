@@ -292,3 +292,73 @@ lightbox.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && lightbox.classList.contains('active')) closeLightbox();
 });
+
+// Web Serial stale-port cleanup (fixes macOS/Chromium "Failed to open serial port" on paired ESP32-C3 USB-JTAG)
+(function initSerialPortReset() {
+    const bar = document.getElementById('serial-reset-bar');
+    const btn = document.getElementById('btn-reset-serial');
+    const statusEl = document.getElementById('serial-reset-status');
+    if (!bar || !btn || !statusEl) return;
+
+    const serial = navigator.serial;
+    if (!serial || typeof serial.getPorts !== 'function') {
+        bar.style.display = 'none';
+        return;
+    }
+
+    async function forgetPorts(onlyClosed) {
+        const ports = await serial.getPorts();
+        let forgotten = 0;
+        for (const port of ports) {
+            const isOpen = Boolean(port.readable || port.writable);
+            if (onlyClosed && isOpen) continue;
+            if (isOpen && typeof port.close === 'function') {
+                try { await port.close(); } catch (_) {}
+            }
+            if (typeof port.forget === 'function') {
+                try {
+                    await port.forget();
+                    forgotten++;
+                } catch (_) {}
+            }
+        }
+        return { total: ports.length, forgotten };
+    }
+
+    // Automatically clear stale closed port grants on page load
+    forgetPorts(true).catch(() => {});
+
+    let lastState = null;
+    function renderStatus() {
+        if (!lastState) {
+            statusEl.textContent = '';
+            return;
+        }
+        const isRu = document.documentElement.lang === 'ru';
+        if (lastState === 'cleared') {
+            statusEl.textContent = isRu
+                ? 'Сохранённый порт сброшен — нажмите «Подключить и прошить» ещё раз.'
+                : 'Saved port cleared — click Connect & Flash again.';
+        } else if (lastState === 'none') {
+            statusEl.textContent = isRu
+                ? 'Сохранённых портов нет. Закройте другие вкладки / TinytoshPC или переподключите USB.'
+                : 'No saved ports found. Close other tabs / TinytoshPC or reconnect USB.';
+        } else {
+            statusEl.textContent = isRu
+                ? 'Не удалось сбросить порт автоматически — удалите его в настройках сайта (иконка слева от адреса).'
+                : 'Could not reset automatically — remove the port in site permissions (icon left of the address bar).';
+        }
+    }
+
+    btn.addEventListener('click', async () => {
+        try {
+            const res = await forgetPorts(false);
+            lastState = res.forgotten > 0 ? 'cleared' : (res.total === 0 ? 'none' : 'failed');
+        } catch (_) {
+            lastState = 'failed';
+        }
+        renderStatus();
+    });
+
+    window.addEventListener('tinytosh:langchange', renderStatus);
+})();
