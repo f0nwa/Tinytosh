@@ -241,6 +241,7 @@
               <li class="sortable-item" data-id="12" data-target="showPc"><div class="order-ctrl"><span class="move-btn move-up">▲</span><span class="move-btn move-down">▼</span></div>PC Monitor</li>
               <li class="sortable-item" data-id="13" data-target="showMedia"><div class="order-ctrl"><span class="move-btn move-up">▲</span><span class="move-btn move-down">▼</span></div>PC Media</li>
               <li class="sortable-item" data-id="14" data-target="showBambu"><div class="order-ctrl"><span class="move-btn move-up">▲</span><span class="move-btn move-down">▼</span></div>Printer Info</li>
+              <li class="sortable-item hidden" data-id="15" data-target="showPixelMac"><div class="order-ctrl"><span class="move-btn move-up">▲</span><span class="move-btn move-down">▼</span></div>Pixel Macintosh</li>
             </ul>
             <input type="hidden" name="screen_order" id="screenOrderInput">
           </div>
@@ -611,6 +612,14 @@
                 </div>
                 <label class="checkbox-label"><input type="checkbox" name="hide_empty_media"> Hide empty screen</label>
                 <p class="help-text mt-0">Screen is excluded from rotation when there is no data.</p>
+              </div>
+            </div>
+
+            <div class="panel hidden" id="panel-15">
+              <label class="checkbox-label mt-0"><input type="checkbox" id="showPixelMac" name="show_pixel_mac" disabled> Pixel Macintosh</label>
+              <div id="pixelMacContent" class="collapsible">
+                <label class="checkbox-label"><input type="checkbox" id="pixelMacReactions" name="pixel_mac_reactions" disabled> Pop-up reactions (Wi-Fi &amp; printer)</label>
+                <p class="help-text mt-0">Show brief 4-second reactions over other screens when Wi-Fi or Bambu printer status changes.</p>
               </div>
             </div>
 

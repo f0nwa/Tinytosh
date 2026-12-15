@@ -1,9 +1,9 @@
 #include "CalendarService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <time.h>
-#include <WiFiClientSecure.h>
+
+#include "HttpFetch.h"
 
 CalendarService::CalendarService() {}
 
@@ -24,26 +24,24 @@ void CalendarService::fetchHolidays(const String& countryCode, CalendarData& dat
     String url = String(API_BASE_URL) + String(currentYear) + "/" + countryCode;
     Serial.println("CalendarService: Fetching holidays from Nager.Date -> " + url);
     
-    WiFiClientSecure client;
-    client.setInsecure(); 
-    client.setHandshakeTimeout(10);
-    
-    HTTPClient http;
-    http.setReuse(false);
-    http.begin(client, url);
-    http.setConnectTimeout(5000); 
-    http.setTimeout(5000);
-    int httpCode = http.GET();
+    String payload;
+    int httpCode = HttpFetch::getText(url, payload, 16384);
 
-    if (httpCode == HTTP_CODE_OK) {
-        String payload = http.getString();
+    if (httpCode == 204 || httpCode == HTTP_CODE_NOT_FOUND) {
+        data.count = 0;
+        data.last_fetch_year = currentYear;
+        Serial.printf("CalendarService: No holidays available for %s (HTTP %d); cached for year %d.\n", countryCode.c_str(), httpCode, currentYear);
+    } else if (httpCode != HTTP_CODE_OK) {
+        Serial.printf("CalendarService: HTTP GET failed, code: %d\n", httpCode);
+    }
 
-        DynamicJsonDocument filter(192);
+    if (httpCode == HTTP_CODE_OK && payload.length() > 0) {
+        StaticJsonDocument<192> filter;
         filter[0]["date"] = true;
         filter[0]["name"] = true;
         filter[0]["localName"] = true;
 
-        DynamicJsonDocument doc(8192);
+        DynamicJsonDocument doc(4096);
         DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
 
         if (!error) {
@@ -65,13 +63,5 @@ void CalendarService::fetchHolidays(const String& countryCode, CalendarData& dat
             Serial.print("CalendarService: JSON parsing failed: ");
             Serial.println(error.c_str());
         }
-    } else if (httpCode == 204 || httpCode == HTTP_CODE_NOT_FOUND) {
-        data.count = 0;
-        data.last_fetch_year = currentYear;
-        Serial.printf("CalendarService: No holidays available for %s (HTTP %d); cached for year %d.\n", countryCode.c_str(), httpCode, currentYear);
-    } else {
-        Serial.printf("CalendarService: HTTP GET failed, code: %d\n", httpCode);
     }
-    
-    http.end();
 }

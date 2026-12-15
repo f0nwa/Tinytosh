@@ -7,23 +7,24 @@
 > **The open-source, retro-styled desktop companion.** > Part smart display, part hardware monitor, 100% hackable.
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Version](https://img.shields.io/badge/version-1.3.0-purple.svg)
+![Version](https://img.shields.io/badge/version-1.4.0-purple.svg)
 ![Platform](https://img.shields.io/badge/platform-ESP32--C3-green.svg)
 ![App](https://img.shields.io/badge/desktop_bridge-Rust_%7C_Tauri-orange.svg)
 
-> ℹ️ **Enhanced Fork Notice:** This repository (`f0nwa/Tinytosh`, **v1.3.0**) is an actively maintained fork of the original [Tinytosh](https://github.com/VladimirGitsarev/Tinytosh) project by **Uladzimir Hitsarau (`VladimirGitsarev`)**, branched from upstream firmware `v1.1.5` ([`0541236`](https://github.com/VladimirGitsarev/Tinytosh/commit/0541236e28a88302a4ba1bb4ab0535c27aba4aa7)). It keeps full hardware and case compatibility while adding EN/RU localization with Cyrillic OLED, dual-slot Wi-Fi OTA with rollback and emergency AP recovery, JSON config backup/restore, non-blocking reliability fixes, Flash/RAM optimizations, and automated CI builds. See the full [Fork Changelog](docs/CHANGELOG.md).
+> ℹ️ **Enhanced Fork Notice:** This repository (`f0nwa/Tinytosh`, **v1.4.0**) is an actively maintained fork of the original [Tinytosh](https://github.com/VladimirGitsarev/Tinytosh) project by **Uladzimir Hitsarau (`VladimirGitsarev`)**, branched from upstream firmware `v1.1.5` ([`0541236`](https://github.com/VladimirGitsarev/Tinytosh/commit/0541236e28a88302a4ba1bb4ab0535c27aba4aa7)). It keeps full hardware and case compatibility while adding the Pixel Macintosh companion screen, EN/RU localization with Cyrillic OLED, dual-slot Wi-Fi OTA with rollback and emergency AP recovery, JSON config backup/restore, non-blocking TLS/HTTP reliability fixes, Flash/RAM optimizations, and automated CI builds. See the full [Fork Changelog](docs/CHANGELOG.md).
 
 ---
 
-## ✨ What's New in This Fork (`v1.3.0`)
+## ✨ What's New in This Fork (`v1.4.0`)
 
-- **🌐 Full EN / RU Localization:** Separate language settings for the Web Panel / `TinytoshPC` (including system tray and Wi-Fi setup portal) and the OLED display (Cyrillic rendering via `U8g2_for_Adafruit_GFX`), dedicated EN and RU default firmware builds, bilingual Web Installer (`index.html` + `site-ru.json` + translated `esp-web-tools` dialog), and EN/RU Wokwi simulator.
+- **🖥️ Pixel Macintosh Companion Screen:** Animated retro Mac face enabled by default first in the cycle (before the clock, including on upgrade from older versions), featuring 9 mood expressions, weather/music/PC/day-night background effects, manual wink, 4-second reactions for Wi-Fi and Bambu print events, pause lock, and full support in the Web Panel, `TinytoshPC`, and Wokwi simulator.
+- **🌐 Full EN / RU Localization:** Separate language settings for the Web Panel / `TinytoshPC` (including system tray and Wi-Fi setup portal, plus translated `/update` firmware upload page) and the OLED display (Cyrillic rendering via `U8g2_for_Adafruit_GFX`), dedicated EN and RU default firmware builds, bilingual Web Installer (`index.html` + `site-ru.json` + translated `esp-web-tools` dialog), and EN/RU Wokwi simulator.
 - **🔄 Dual-Slot Wi-Fi OTA, Rollback & Recovery AP:** Custom [`partitions_ota.csv`](TinytoshESP32/partitions_ota.csv) (two 1.94 MB OTA slots), one-click GitHub Pages updates (TLS verification + SemVer check) and chunked manual `.bin` uploads from both the Web Panel and `TinytoshPC`. New firmware auto-validates after 5s (automatic rollback on boot failure), plus a manual **Rollback** button in the Web Panel and a **boot-time button recovery gesture** that opens an offline `Tinytosh_Setup` (`192.168.4.1`) AP for Wi-Fi reconfiguration or `.bin` upload from a phone.
 - **💾 JSON Config Backup & Restore:** Export and import your full device configuration as `.json` from the Web Panel or `TinytoshPC` (with USB fallback).
 - **🌍 Reliable Network Sources & Time:** Switched IP geolocation to `ipwho.is` (with retry) and Moon Info to `Sunrise-Sunset.org v2`, added 3 redundant NTP servers (`ru.pool.ntp.org`, `pool.ntp.org`, `time.cloudflare.com`), fixed POSIX timezones in `zones.cpp`, and added `INPUT_PULLDOWN` for TTP223 touch buttons.
-- **🛡️ Non-Blocking Architecture & Audit Fixes:** Non-blocking `WiFiManager` startup (OLED, button, and USB work even without a router), isolated background sync (`PendingBgJob` + `configGeneration`), dedicated `BambuWorker` background task, NVS backup (`cfg_prev`) with auto-recovery, `6144` B non-blocking USB buffer with `SAVE_ACK`, data freshness tracking (`age_sec` + stale flight hiding), smart `WiFi.setSleep` (off during day, on in Night Mode), and fixes for upstream firmware/PC Bridge bugs (radar array bounds & antimeridian ±180°, daylight date & `tzid` encoding, UTF-8 handling, USB device-ID isolation).
-- **⚡ Flash & Performance Optimizations:** Build-time gzip compression for all Web Panel static assets (`style.css`, `i18n.js`, `app.js`), OLED unchanged-frame skipping (`flushDisplay`), lightweight `GET /status` polling, and `-D CORE_DEBUG_LEVEL=0` (~120 KB Flash saved; `firmware.bin` fits at **83.8%** of an OTA slot).
-- **🧪 Automated Testing & Unified `1.3.0` Releases:** 7 C++ host tests (`tests/`), Rust unit tests (`cargo test --locked`), unified SemVer `1.3.0` across firmware, `TinytoshPC`, and manifests, plus GitHub Actions workflows for EN/RU binaries, desktop releases, and GitHub Pages.
+- **🛡️ Non-Blocking Architecture, TLS Stability & Diagnostics:** Cooperative TLS pause between `BambuWorker` and `BgUpdateTask`, safe streaming `HttpFetch::getText()` across all HTTPS services (eliminating `HTTPClient::getString()` hangs on ESP32-C3), compact `StockService` query (`?range=1d&interval=1d`), frame-stepped `DisplayTransition`, non-blocking `PanelServer` with `/diagnostics` telemetry, non-blocking `WiFiManager`, NVS `cfg_prev` auto-recovery, `6144` B USB buffer with `SAVE_ACK`, and smart `WiFi.setSleep`.
+- **⚡ Flash & Performance Optimizations:** Build-time gzip compression for all Web Panel static assets (`style.css`, `i18n.js`, `app.js`), OLED unchanged-frame skipping (`flushDisplay`), lightweight `GET /status` polling, and `-D CORE_DEBUG_LEVEL=0` (`firmware.bin` fits at **85.0%** of an OTA slot).
+- **🧪 Automated Testing & Unified `1.4.0` Releases:** 14 C++ host tests (`tests/`), Rust unit tests (`cargo test --locked`), unified SemVer `1.4.0` across firmware, `TinytoshPC`, and manifests, plus GitHub Actions workflows for EN/RU binaries, desktop releases, and GitHub Pages.
 
 ---
 
@@ -60,6 +61,8 @@
 * 🖥️ **PC Hardware Monitor:** Connects via **USB** or **Wirelessly** to your Windows/Mac/Linux computer to show CPU Load, RAM Usage, and Network Speeds in real-time!
 * 🎧 **PC Media:** Displays currently playing track, artist, album, and playback status streamed directly from your connected computer.
 * 🖨️ **Bambu 3D Printer:** Local network telemetry for your Bambu Lab printer (progress, temperatures, fans, and print status) featuring smart layouts for IDLE and PRINTING modes.
+* 🖥️ **Pixel Macintosh:** Animated retro Mac face enabled by default first in the cycle (before the clock) on both fresh installs and upgrades from older versions without this screen. Features 9 expressions, ambient effects (weather, music, PC load, day/night), manual wink, and sleep mode at night when the OLED stays on. Hold the button to pause screen rotation while the face keeps moving.
+  * Wi-Fi loss or recovery and Bambu print starts, completions and errors trigger a four-second reaction. The interrupted screen then returns for its remaining time. If the face is already visible, rotation waits for the reaction to finish. You can disable pop-ups in the Pixel Macintosh settings.
 
 ### ✨ Key Features
 * **🧩 Modular Dashboard:** The heart of Tinytosh. Enable or disable any of the screens above to build exactly the device you want — a full 14-screen rotation, a dedicated crypto ticker, or anything in between. Toggle screens on/off instantly via the Web Panel or PC App, no reflashing required.
@@ -87,9 +90,9 @@ For developers, makers, and the curious, here is how the magic happens. The proj
 ### 1. Firmware (ESP32-C3)
 *Written in C++ using the Arduino Framework.*
 
-The firmware is designed to be **non-blocking** and **modular**.
 * **🧱 Service-Oriented Architecture:** Firmware logic is split into focused, single-responsibility services (`DisplayService`, `TimeService`, `DataSyncService`, `HardwareService`, `NightModeService`, and more) instead of one monolithic sketch — keeping the codebase easy to read, extend, and hack on.
-* **⚡ Async RTOS:** Employs background FreeRTOS tasks to fetch API data asynchronously. The display and animations stay buttery smooth at 60fps without ever freezing to download data.
+* FreeRTOS tasks fetch service data and maintain the Bambu connection. While sending the settings page, the firmware continues polling the button and refreshing the OLED.
+* Open `/diagnostics` on the device to check peak loop, button and HTTP delays, available memory and transfer errors since startup. Panel responses have a two-second idle timeout and an eight-second total budget per response. OTA uses separate timeouts.
 * **⏱️ Granular Data Scheduling:** A dedicated `DataSyncService` tracks fetch timing independently per screen, so Weather, AQI, Stocks, Crypto, and Currency can each sync on their own custom interval instead of a single global timer.
 * **🔄 Universal Config Sync:** The device uses a unified JSON configuration payload, allowing it to instantly accept and apply settings over the local Web Server or via the PC Serial/USB connection.
 * **🌐 mDNS Support:** Easily access the device's Web Panel without memorizing IPs using its unique local domain (e.g., `http://tinytosh-ab12.local`).
@@ -258,6 +261,7 @@ Full detailed history of fork changes: [docs/CHANGELOG.md](docs/CHANGELOG.md) (R
 
 | Version | Date | Key Changes |
 | :--- | :--- | :--- |
+| **v1.4.0** | *Dec 2026* | 🖥️ Added **Pixel Macintosh** companion screen (enabled first before the clock by default on fresh installs and upgrades; 9 expressions, ambient effects, manual wink, 4s Wi-Fi/Bambu reactions, pause lock; synced across Firmware, `TinytoshPC`, and Wokwi simulator). 🛡️ Fixed ESP32-C3 TLS/HTTPS hangs via cooperative `BambuWorker` TLS pause, unified streaming `HttpFetch::getText()` across all HTTPS services (0 `HTTPClient::getString()` calls), and compact `StockService` query (`?range=1d&interval=1d`) — verified 5/5 clean reboots on hardware. ⚡ Added non-blocking `PanelServer`, frame-stepped `DisplayTransition`, `/diagnostics` endpoint, Russian `/update` portal translation, and expanded host tests to 14 C++ suites. |
 | **v1.3.0** | *Dec 2026* | 🏷️ Unified SemVer **`1.3.0`** across firmware, `TinytoshPC`, and Web Installer with CI version checks. 🌐 Consolidated Web Installer into a single `index.html` + `site-ru.json` (no page reload on EN/RU switch), removed legacy root `Tinytosh.bin`, pointed simulator links to local `TinytoshSimulator`, enabled `WiFi.setSleep(true)` in Night Mode, added SemVer prerelease support in `OtaVersion.h`, and fixed `RU → EN` dynamic strings in `TinytoshPC`. Confirmed online OTA to `1.3.0` and rollback on hardware. |
 | **v1.1.5-ru.8** *(PC `1.2.10`)* | *Dec 2026* | ⚡ Flash & performance pass (~98 KB saved): skipped unchanged OLED frames (`flushDisplay`), split lightweight `GET /status` from full `/update`, gzip-compressed `WebAppJs.h`, and set `-D CORE_DEBUG_LEVEL=0`. |
 | **v1.1.5-ru.7** | *Dec 2026* | 🛠️ Added boot-time button recovery gesture + offline `Tinytosh_Setup` AP OTA, manual **Rollback** (`POST /ota/rollback`) in the Web Panel, and JSON backup/restore + OTA controls in `TinytoshPC`. Fixed GitHub Pages root serving and Wi-Fi portal OLED overlay. |

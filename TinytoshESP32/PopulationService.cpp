@@ -1,26 +1,21 @@
 #include "PopulationService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <time.h>
+
+#include "HttpFetch.h"
 
 PopulationService::PopulationService() {}
 
 bool PopulationService::fetchIndicator(String countryCode, String indicator, long long &valInt, double &valFloat, int &year) {
-    HTTPClient http;
     String url = String(POPULATION_API_BASE) + countryCode + "/indicator/" + indicator + "?format=json&mrnev=1";
     
     Serial.println("PopulationService: Fetching data from World Bank -> " + url);
-    http.setReuse(false);
-    http.begin(url);
-    http.setConnectTimeout(5000); 
-    http.setTimeout(5000);
-    
-    int httpCode = http.GET();
+    String payload;
+    int httpCode = HttpFetch::getText(url, payload, 8192);
     bool success = false;
     
     if (httpCode == 200) {
-        String payload = http.getString();
         DynamicJsonDocument doc(2048);
         DeserializationError error = deserializeJson(doc, payload);
         
@@ -42,7 +37,6 @@ bool PopulationService::fetchIndicator(String countryCode, String indicator, lon
         Serial.printf("PopulationService: API failed, HTTP Code: %d\n", httpCode);
     }
     
-    http.end();
     return success;
 }
 

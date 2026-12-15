@@ -3,13 +3,36 @@
 
 #include <WebServer.h>
 #include "OtaTransfer.h"
+#include "PanelTransfer.h"
 #include "structs.h"
 
 typedef void (*ConfigSaveCallback)();
 
+// Только чтение панели. Обработчики OTA и изменения конфигурации используют WebServer.
+class PanelServer : public WebServer {
+public:
+    PanelServer(int port, void (*serviceUi)()) : WebServer(port), serviceUi(serviceUi) {}
+    void (*const serviceUi)();
+    void handleClient() override;
+    uint32_t now() const { return millis(); }
+    void idle() { delay(1); }
+    void disconnect();
+    int writeSome(const char* data, size_t size);
+
+    bool beginPanel(PanelTransfer& tx, const char* mime, size_t size);
+    bool chunkedResponse() const { return panelChunked; }
+    void sendPanel(const char* mime, const char* data, size_t size);
+    void sendPanel(const char* mime, const String& body) {
+        sendPanel(mime, body.c_str(), body.length());
+    }
+
+private:
+    bool panelChunked = false;
+};
+
 class WebServerService {
 public:
-    WebServerService(int port, ConfigSaveCallback callback);
+    WebServerService(int port, ConfigSaveCallback callback, void (*serviceUi)());
     void begin();
     void handleClient();
     void setAppState(AppState* appState);
@@ -29,6 +52,7 @@ public:
     void handleSave();
     void handleUpdate();
     void handleStatus();
+    void handleDiagnostics();
     void handlePcStats();
     void handleUsbReconnect();
     
@@ -47,7 +71,7 @@ private:
     void sendOtaError(int status, const String& error, bool includeVersion = false);
     void finishOtaAndReboot();
 
-    WebServer server;
+    PanelServer server;
     ConfigSaveCallback saveCallback;
     
     AppState* state;

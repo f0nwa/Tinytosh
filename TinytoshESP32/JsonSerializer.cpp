@@ -62,6 +62,8 @@ void JsonSerializer::populateConfigDoc(const Config& config, JsonObject configOb
     screens["show_stock"] = config.show_stock ? 1 : 0;
     screens["show_crypto"] = config.show_crypto ? 1 : 0;
     screens["show_currency"] = config.show_currency ? 1 : 0;
+    screens["show_pixel_mac"] = config.show_pixel_mac ? 1 : 0;
+    screens["pixel_mac_reactions"] = config.pixel_mac_reactions ? 1 : 0;
     screens["show_bambu"] = config.show_bambu ? 1 : 0;
     screens["hide_empty_pc"] = config.hide_empty_pc ? 1 : 0;
     screens["hide_empty_media"] = config.hide_empty_media ? 1 : 0;
@@ -155,7 +157,8 @@ String JsonSerializer::buildConfigJson(const Config& config) {
         return "";
     }
     String output;
-    serializeJson(doc, output);
+    const size_t size = measureJson(doc);
+    if (doc.overflowed() || !output.reserve(size) || serializeJson(doc, output) != size) return "";
     return output;
 }
 
@@ -340,7 +343,8 @@ String JsonSerializer::buildStatusJson(const AppState& state) {
     JsonObject status = doc.createNestedObject("status");
     populateStatusDoc(state, status);
     String output;
-    serializeJson(doc, output);
+    const size_t size = measureJson(doc);
+    if (doc.overflowed() || !output.reserve(size) || serializeJson(doc, output) != size) return "";
     return output;
 }
 
@@ -356,7 +360,8 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
     populateStatusDoc(state, status);
 
     String output;
-    serializeJson(doc, output);
+    const size_t size = measureJson(doc);
+    if (doc.overflowed() || !output.reserve(size) || serializeJson(doc, output) != size) return "";
     return output;
 }
 
@@ -463,6 +468,8 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
         if (g.containsKey("show_stock")) config.show_stock = g["show_stock"] == 1;
         if (g.containsKey("show_crypto")) config.show_crypto = g["show_crypto"] == 1;
         if (g.containsKey("show_currency")) config.show_currency = g["show_currency"] == 1;
+        if (g.containsKey("show_pixel_mac")) config.show_pixel_mac = g["show_pixel_mac"] == 1;
+        if (g.containsKey("pixel_mac_reactions")) config.pixel_mac_reactions = g["pixel_mac_reactions"] == 1;
         if (g.containsKey("show_bambu")) config.show_bambu = g["show_bambu"] == 1;
         if (g.containsKey("hide_empty_pc")) config.hide_empty_pc = g["hide_empty_pc"] == 1;
         if (g.containsKey("hide_empty_media")) config.hide_empty_media = g["hide_empty_media"] == 1;
@@ -486,6 +493,21 @@ bool JsonSerializer::parseConfigObject(JsonObject doc, AppState& state) {
                 }
                 if (commaPos == -1) break;
                 startPos = commaPos + 1;
+            }
+            if (!seen[SCREEN_PIXEL_MAC] && idx < NUM_SCREENS) {
+                int insertAt = 0;
+                for (int i = 0; i < idx; i++) {
+                    if (config.screen_order[i] == SCREEN_TIME) {
+                        insertAt = i;
+                        break;
+                    }
+                }
+                for (int i = idx; i > insertAt; i--) {
+                    config.screen_order[i] = config.screen_order[i - 1];
+                }
+                config.screen_order[insertAt] = SCREEN_PIXEL_MAC;
+                seen[SCREEN_PIXEL_MAC] = true;
+                idx++;
             }
             for (int s = 0; s < NUM_SCREENS && idx < NUM_SCREENS; s++) {
                 if (!seen[s]) {

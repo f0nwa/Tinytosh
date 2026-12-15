@@ -231,7 +231,7 @@ const CONFIG_FIELD_MAP = {
   show_time: ['screens','show_time'], show_calendar: ['screens','show_calendar'], show_weather: ['screens','show_weather'], show_aqi: ['screens','show_aqi'],
   show_daylight: ['screens','show_daylight'], show_moon: ['screens','show_moon'], show_iss: ['screens','show_iss'], show_flight: ['screens','show_flight'], show_population: ['screens','show_population'], show_pc: ['screens','show_pc'],
   show_media: ['screens','show_media'], show_stock: ['screens','show_stock'], show_crypto: ['screens','show_crypto'], show_currency: ['screens','show_currency'],
-  show_bambu: ['screens','show_bambu'],
+  show_bambu: ['screens','show_bambu'], show_pixel_mac: ['screens','show_pixel_mac'], pixel_mac_reactions: ['screens','pixel_mac_reactions'],
   hide_empty_pc: ['screens','hide_empty_pc'], hide_empty_media: ['screens','hide_empty_media'], hide_empty_bambu: ['screens','hide_empty_bambu'], hide_empty_flight: ['screens','hide_empty_flight'],
   cal_start: ['calendar','start_day'], cal_hol: ['calendar','show_holidays'], cal_min: ['calendar','minimal'],
   temp_unit: ['weather','temp_unit'], round_temps: ['weather','round_temps'], weather_show_header: ['weather','show_header'], custom_weather_int_min: ['weather','custom_sync_min'], weather_values: ['weather','values'],
@@ -253,6 +253,7 @@ let isConnecting = false;
 let connectedTo = "";
 let isConfigLoaded = false;
 let formDirty = false;
+let supportsPixelMacReactions = false;
 let formDeviceId = "";
 let currentDeviceId = "";
 let currentDeviceIp = "";
@@ -695,7 +696,7 @@ function updateVisibility() {
       ['showPopulation', 'popContent', false],
       ['showStock','stockContent',false], ['showCrypto','cryptoContent',false],
       ['showCurrency','currencyContent',false], ['showPc','pcContent',false],
-      ['showMedia', 'mediaContent', false], ['showBambu', 'bambuContent', false],
+      ['showMedia', 'mediaContent', false], ['showBambu', 'bambuContent', false], ['showPixelMac', 'pixelMacContent', false],
       ['customWeatherSyncChk','customWeatherSyncFields',false], ['customAqiSyncChk','customAqiSyncFields',false],
       ['customStockSyncChk','customStockSyncFields',false], ['customCryptoSyncChk','customCryptoSyncFields',false],
       ['customCurrencySyncChk','customCurrencySyncFields',false], ['customIssSyncChk','customIssSyncFields',false],
@@ -704,7 +705,8 @@ function updateVisibility() {
   pairs.forEach(p => {
     var ch = document.getElementById(p[0]); if(!ch) return;
     var target = document.getElementById(p[1]);
-    var shouldHide = p[2] ? ch.checked : !ch.checked;
+    const unsupported = p[0] === 'showPixelMac' && !supportsPixelMacReactions;
+    const shouldHide = unsupported || (p[2] ? ch.checked : !ch.checked);
     target.className = shouldHide ? 'collapsible hidden' : 'collapsible';
     target.querySelectorAll('input, select').forEach(el => el.disabled = shouldHide);
   });
@@ -799,7 +801,7 @@ function syncScreenOrder(isUserInput = false) {
   enabled.forEach(el => list.appendChild(el));
   disabled.forEach(el => list.appendChild(el));
 
-  const currentOrder = [...list.querySelectorAll('.sortable-item')].map(item => item.getAttribute('data-id')).join(',');
+  const currentOrder = [...list.querySelectorAll('.sortable-item:not(.hidden)')].map(item => item.getAttribute('data-id')).join(',');
   orderInput.value = currentOrder;
   
   reorderPhysicalPanels(currentOrder);
@@ -1041,6 +1043,14 @@ async function fetchDeviceData(statusOnly = false) {
 
             setCb('showMedia', c.screens.show_media);
             setCb('showBambu', c.screens.show_bambu);
+            // Старые платы не должны получать новый ID в порядке экранов.
+            const hasPixelMac = c.screens.show_pixel_mac !== undefined;
+            supportsPixelMacReactions = hasPixelMac && c.screens.pixel_mac_reactions !== undefined;
+            document.querySelector('[data-target="showPixelMac"]').classList.toggle('hidden', !hasPixelMac);
+            document.getElementById('panel-15').classList.toggle('hidden', !hasPixelMac);
+            document.getElementById('showPixelMac').disabled = !hasPixelMac;
+            setCb('showPixelMac', c.screens.show_pixel_mac);
+            setCb('pixelMacReactions', supportsPixelMacReactions && c.screens.pixel_mac_reactions);
             setVal('bambu_ip', c.printer.ip);
             setVal('bambu_sn', c.printer.sn);
             setVal('bambu_code', c.printer.code);
@@ -1398,7 +1408,7 @@ window.addEventListener("DOMContentLoaded", () => {
     setInterval(() => fetchDeviceData(true), HARDWARE_SYNC_INTERVAL_MS); 
     setTimeout(() => fetchDeviceData(false), INITIAL_SYNC_DELAY_MS); 
 
-    ['autoDetect', 'nightMode', 'showTime', 'showCalendar', 'showWeather', 'showDaylight', 'showMoon', 'showIss', 'showFlight', 'showPopulation', 'showPc', 'showCrypto', 'showCurrency', 'showStock', 'showAQI', 'showMedia', 'showBambu', 'autoCycle', 'customWeatherSyncChk', 'customAqiSyncChk', 'customStockSyncChk', 'customCryptoSyncChk', 'customCurrencySyncChk', 'customIssSyncChk', 'customFlightSyncChk'].forEach(id => {
+    ['autoDetect', 'nightMode', 'showTime', 'showCalendar', 'showWeather', 'showDaylight', 'showMoon', 'showIss', 'showFlight', 'showPopulation', 'showPc', 'showCrypto', 'showCurrency', 'showStock', 'showAQI', 'showMedia', 'showBambu', 'showPixelMac', 'autoCycle', 'customWeatherSyncChk', 'customAqiSyncChk', 'customStockSyncChk', 'customCryptoSyncChk', 'customCurrencySyncChk', 'customIssSyncChk', 'customFlightSyncChk'].forEach(id => {
         var el = document.getElementById(id);
         if(el) el.addEventListener('change', () => { updateVisibility(); syncScreenOrder(true); });
     });
@@ -1492,6 +1502,8 @@ window.addEventListener("DOMContentLoaded", () => {
             });
             
             form.querySelectorAll('input[type="checkbox"]').forEach(cb => { jsonObj[cb.name] = cb.checked ? 1 : 0; });
+            if (document.getElementById('showPixelMac').disabled) delete jsonObj.show_pixel_mac;
+            if (!supportsPixelMacReactions) delete jsonObj.pixel_mac_reactions;
             jsonObj['anim_mask'] = parseInt(document.getElementById('finalMask').value);
             jsonObj['screen_order'] = document.getElementById('screenOrderInput').value;
 

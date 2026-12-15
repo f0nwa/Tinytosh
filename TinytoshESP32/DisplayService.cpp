@@ -9,6 +9,7 @@
 #include "IssService.h"
 #include "PopulationService.h"
 #include "RadarGeometry.h"
+#include "RuntimeStats.h"
 #include "TimeService.h"
 #include "WeatherService.h"
 
@@ -67,6 +68,7 @@ void DisplayService::begin(int sda, int scl) {
 }
 
 bool DisplayService::flushDisplay(bool force) {
+    cancelTransition();
     uint8_t* buf = display.getBuffer();
     if (!buf) return false;
     if (!force && lastFrameValid && memcmp(buf, screenBufferNew, sizeof(screenBufferNew)) == 0) {
@@ -2373,6 +2375,7 @@ bool DisplayService::isScreenEnabled(const AppState& state, int screenIndex) {
             }
             return true;
         }
+        case SCREEN_PIXEL_MAC: return config.show_pixel_mac;
         case SCREEN_BAMBU: {
             if (!config.show_bambu) return false;
             if (config.hide_empty_bambu) {
@@ -2435,10 +2438,19 @@ void DisplayService::drawScreen(int screenIndex, const AppState& state, int subI
     case SCREEN_PC_MONITOR: drawPcScreen(state.pc); break;
     case SCREEN_PC_MEDIA: drawMediaScreen(state.media); break;
     case SCREEN_BAMBU: drawBambuScreen(state.bambu); break;
+    case SCREEN_PIXEL_MAC: PixelMac::draw(display, pixelMac.current()); break;
   }
 }
 
-void DisplayService::drawCurrentScreen(const AppState& state) {
+void DisplayService::drawCurrentScreen(const AppState& state, bool night) {
+    if (!night && pixelMac.isOverlayActive()) {
+        PixelMac::draw(display, pixelMac.current());
+        return;
+    }
+    if (night && showingPixelMac()) {
+        PixelMac::draw(display, {PixelMac::Sleep, 1, 0, 0, 0});
+        return;
+    }
     drawScreen(currentScreen, state, currentSubScreen);
 }
 
@@ -2453,6 +2465,7 @@ int DisplayService::getFirstEnabledScreen(const AppState& state) {
 }
 
 void DisplayService::jumpToFirstEnabledScreen(const AppState& state) {
+    cancelTransition();
     currentScreen = getFirstEnabledScreen(state);
     currentSubScreen = 0;
 }
@@ -2469,17 +2482,17 @@ void DisplayService::switchToNextScreen(const AppState& state) {
 
     if (currentScreen == SCREEN_STOCK && currentSubScreen + 1 < stockCount) {
         currentSubScreen++;
-        animateTransition(currentScreen, currentSubScreen - 1, currentScreen, currentSubScreen, state);
+        beginTransition(currentScreen, currentSubScreen, state);
         return;
     }
     if (currentScreen == SCREEN_CRYPTO && currentSubScreen + 1 < cryptoCount) {
         currentSubScreen++;
-        animateTransition(currentScreen, currentSubScreen - 1, currentScreen, currentSubScreen, state);
+        beginTransition(currentScreen, currentSubScreen, state);
         return;
     }
     if (currentScreen == SCREEN_CURRENCY && currentSubScreen + 1 < currencyCount) {
         currentSubScreen++;
-        animateTransition(currentScreen, currentSubScreen - 1, currentScreen, currentSubScreen, state);
+        beginTransition(currentScreen, currentSubScreen, state);
         return;
     }
 
@@ -2508,7 +2521,7 @@ void DisplayService::switchToNextScreen(const AppState& state) {
 
     if (oldScreen == nextScreenCandidate && oldSubScreen == 0) return;
 
-    animateTransition(oldScreen, oldSubScreen, nextScreenCandidate, 0, state);
+    beginTransition(nextScreenCandidate, 0, state);
     currentScreen = nextScreenCandidate;
 }
 
@@ -2517,17 +2530,17 @@ void DisplayService::switchToPreviousScreen(const AppState& state) {
 
     if (currentScreen == SCREEN_STOCK && currentSubScreen > 0) {
         currentSubScreen--;
-        animateTransition(currentScreen, currentSubScreen + 1, currentScreen, currentSubScreen, state);
+        beginTransition(currentScreen, currentSubScreen, state);
         return;
     }
     if (currentScreen == SCREEN_CRYPTO && currentSubScreen > 0) {
         currentSubScreen--;
-        animateTransition(currentScreen, currentSubScreen + 1, currentScreen, currentSubScreen, state);
+        beginTransition(currentScreen, currentSubScreen, state);
         return;
     }
     if (currentScreen == SCREEN_CURRENCY && currentSubScreen > 0) {
         currentSubScreen--;
-        animateTransition(currentScreen, currentSubScreen + 1, currentScreen, currentSubScreen, state);
+        beginTransition(currentScreen, currentSubScreen, state);
         return;
     }
 
@@ -2564,7 +2577,7 @@ void DisplayService::switchToPreviousScreen(const AppState& state) {
 
     if (oldScreen == prevScreenCandidate && oldSubScreen == prevSubScreen) return;
 
-    animateTransition(oldScreen, oldSubScreen, prevScreenCandidate, prevSubScreen, state);
+    beginTransition(prevScreenCandidate, prevSubScreen, state);
     currentScreen = prevScreenCandidate;
     currentSubScreen = prevSubScreen;
 }
@@ -2586,97 +2599,35 @@ int DisplayService::getNextAnimationEffect(uint16_t mask) {
     return enabledAnims[random(0, count)];
 }
 
-void DisplayService::animateTransition(int prevScreen, int prevSub, int nextScreen, int nextSub, const AppState& state) {
-    int selectedEffect = getNextAnimationEffect(state.config.anim_mask);
-    switch(selectedEffect) {
-        case ANIM_SLIDE_HORIZONTAL: animateHorizontal(prevScreen, prevSub, nextScreen, nextSub, state); break;
-        case ANIM_SLIDE_VERTICAL: animateVertical(prevScreen, prevSub, nextScreen, nextSub, state); break;
-        case ANIM_DISSOLVE: animateDissolve(prevScreen, prevSub, nextScreen, nextSub, state); break;
-        case ANIM_CURTAIN: animateCurtain(prevScreen, prevSub, nextScreen, nextSub, state); break;
-        case ANIM_BLINDS: animateBlinds(prevScreen, prevSub, nextScreen, nextSub, state); break;
-        default:
-            display.clearDisplay(); drawScreen(nextScreen, state, nextSub); flushDisplay(true); return;
+void DisplayService::beginTransition(int nextScreen, int nextSub, const AppState& state) {
+    // При повторном нажатии начинаем с фактического промежуточного кадра.
+    uint8_t* pixels = display.getBuffer();
+    if (!pixels) return;
+    memcpy(screenBufferOld, pixels, sizeof screenBufferOld);
+    display.clearDisplay();
+    drawScreen(nextScreen, state, nextSub);
+    transition.begin(getNextAnimationEffect(state.config.anim_mask), millis());
+    if (!transition.active()) {
+        flushDisplay(true);
+        return;
     }
-    lastFrameValid = true;
+    memcpy(screenBufferNew, pixels, sizeof screenBufferNew);
+    memcpy(pixels, screenBufferOld, sizeof screenBufferOld);
+    lastFrameValid = false;
 }
 
-void DisplayService::animateHorizontal(int prev, int pSub, int next, int nSub, const AppState& state) {
-  display.clearDisplay(); drawScreen(prev, state, pSub); memcpy(screenBufferOld, display.getBuffer(), 1024);
-  display.clearDisplay(); drawScreen(next, state, nSub); memcpy(screenBufferNew, display.getBuffer(), 1024);
-  int step = 8;
-  for (int offset = 0; offset <= 128; offset += step) {
-    uint8_t* displayBuf = display.getBuffer();
-    for (int page = 0; page < 8; page++) {
-      int start = page * 128; 
-      if (offset < 128) memcpy(&displayBuf[start], &screenBufferOld[start + offset], 128 - offset);
-      if (offset > 0) memcpy(&displayBuf[start + (128 - offset)], &screenBufferNew[start], offset);
-    }
+void DisplayService::tickTransition() {
+    if (!transition.render(millis(), screenBufferOld, screenBufferNew, display.getBuffer())) return;
+    const uint32_t start = millis();
     display.display();
-  }
+    const uint32_t end = millis();
+    runtimeStats.transitionFrame.record(end - start);
+    transition.sent(end);
+    lastFrameValid = !transition.active();
 }
 
-void DisplayService::animateVertical(int prev, int pSub, int next, int nSub, const AppState& state) {
-  display.clearDisplay(); drawScreen(prev, state, pSub); memcpy(screenBufferOld, display.getBuffer(), 1024);
-  display.clearDisplay(); drawScreen(next, state, nSub); memcpy(screenBufferNew, display.getBuffer(), 1024);
-  for (int step = 0; step <= 8; step++) {
-    uint8_t* displayBuf = display.getBuffer();
-    for (int page = 0; page < 8; page++) {
-        int oldPageIdx = page + step; int newPageIdx = page - (8 - step); int destIndex = page * 128;
-        if (oldPageIdx < 8) memcpy(&displayBuf[destIndex], &screenBufferOld[oldPageIdx * 128], 128);
-        else if (newPageIdx >= 0) memcpy(&displayBuf[destIndex], &screenBufferNew[newPageIdx * 128], 128);
-    }
-    display.display(); delay(10); 
-  }
-}
-
-void DisplayService::animateDissolve(int prev, int pSub, int next, int nSub, const AppState& state) {
-  display.clearDisplay(); drawScreen(prev, state, pSub); memcpy(screenBufferOld, display.getBuffer(), 1024);
-  display.clearDisplay(); drawScreen(next, state, nSub); memcpy(screenBufferNew, display.getBuffer(), 1024);
-  uint8_t* displayBuf = display.getBuffer();
-  for (int step = 0; step < 8; step++) {
-    uint8_t mask = 0;
-    switch(step) {
-        case 0: mask = 0b10000000; break; case 1: mask = 0b11000000; break; case 2: mask = 0b11100000; break; case 3: mask = 0b11100100; break;
-        case 4: mask = 0b11110100; break; case 5: mask = 0b11111100; break; case 6: mask = 0b11111110; break; case 7: mask = 0b11111111; break;
-    }
-    for (int i = 0; i < 1024; i++) displayBuf[i] = (screenBufferNew[i] & mask) | (screenBufferOld[i] & ~mask);
-    display.display(); delay(10);
-  }
-}
-
-void DisplayService::animateCurtain(int prev, int pSub, int next, int nSub, const AppState& state) {
-  display.clearDisplay(); drawScreen(prev, state, pSub); memcpy(screenBufferOld, display.getBuffer(), 1024);
-  display.clearDisplay(); drawScreen(next, state, nSub); memcpy(screenBufferNew, display.getBuffer(), 1024);
-  int maxRadius = 64; int step = 4; uint8_t* displayBuf = display.getBuffer();
-  for (int r = 0; r <= maxRadius; r += step) {
-      int startX = 64 - r; if (startX < 0) startX = 0;
-      int endX = 64 + r; if (endX > 128) endX = 128;
-      for (int x = 0; x < 128; x++) {
-          bool insideCurtain = (x >= startX && x < endX);
-          for (int page = 0; page < 8; page++) {
-              int idx = x + (page * 128); displayBuf[idx] = insideCurtain ? screenBufferNew[idx] : screenBufferOld[idx];
-          }
-      }
-      display.display();
-  }
-}
-
-void DisplayService::animateBlinds(int prev, int pSub, int next, int nSub, const AppState& state) {
-  display.clearDisplay(); drawScreen(prev, state, pSub); memcpy(screenBufferOld, display.getBuffer(), 1024);
-  display.clearDisplay(); drawScreen(next, state, nSub); memcpy(screenBufferNew, display.getBuffer(), 1024);
-  uint8_t* displayBuf = display.getBuffer();
-  memcpy(displayBuf, screenBufferOld, 1024); display.display();
-  int blindWidth = 16; int numBlinds = 8; int stepSize = 2; 
-  for (int progress = 0; progress < blindWidth; progress += stepSize) {
-      for (int blind = 0; blind < numBlinds; blind++) {
-          int blindStartX = blind * blindWidth;
-          for (int i = 0; i < stepSize; i++) {
-              int currentX = blindStartX + progress + i; if (currentX >= 128) continue;
-              for (int page = 0; page < 8; page++) {
-                  int idx = currentX + (page * 128); displayBuf[idx] = screenBufferNew[idx];
-              }
-          }
-      }
-      display.display(); delay(5);
-  }
+void DisplayService::cancelTransition() {
+    if (!transition.active()) return;
+    transition.cancel();
+    lastFrameValid = false;
 }

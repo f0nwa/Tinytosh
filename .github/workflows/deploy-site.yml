@@ -70,6 +70,8 @@ jobs:
         run: |
           set -euo pipefail
           ARDUINOJSON_INC="$(find TinytoshESP32/.pio/libdeps -path '*/ArduinoJson/src' -type d -print -quit)"
+          diff -u TinytoshESP32/PixelMac.h TinytoshSimulator/PixelMac.h
+          c++ -std=c++17 -Wall -Wextra tests/pixel_mac_test.cpp -o /tmp/pixel_mac_test && /tmp/pixel_mac_test
           c++ -std=c++17 -Wall -Wextra tests/display_i18n_test.cpp -o /tmp/display_i18n_test && /tmp/display_i18n_test
           c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/location_response_test.cpp -o /tmp/location_response_test && /tmp/location_response_test
           c++ -std=c++11 -Wall -Wextra -I TinytoshESP32 -I "${ARDUINOJSON_INC}" tests/moon_response_test.cpp -o /tmp/moon_response_test && /tmp/moon_response_test

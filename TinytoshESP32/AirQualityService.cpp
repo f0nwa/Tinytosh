@@ -1,11 +1,11 @@
 #include "AirQualityService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpFetch.h"
 
 
 bool AirQualityService::fetchAirQuality(const Config& config, AirQualityData &data) {
-  HTTPClient http;
   String typeParam = (config.aqi_type == "EU") ? "european_aqi" : "us_aqi";
 
   bool wantPm25 = aqiValueSelected(config, "pm25");
@@ -37,14 +37,10 @@ bool AirQualityService::fetchAirQuality(const Config& config, AirQualityData &da
 
   Serial.println("AirQualityService: Fetching air quality data from Open-Meteo -> " + url);
 
-  http.setReuse(false);
-  http.begin(url);
-  http.setConnectTimeout(5000);
-  http.setTimeout(5000);
-  int httpCode = http.GET();
+  String payload;
+  int httpCode = HttpFetch::getText(url, payload, 4096);
 
   if (httpCode == 200) {
-    String payload = http.getString();
     DynamicJsonDocument doc(1024);
     DeserializationError error = deserializeJson(doc, payload);
 
@@ -52,7 +48,6 @@ bool AirQualityService::fetchAirQuality(const Config& config, AirQualityData &da
       JsonObject current = doc["current"];
       if (current.isNull() || current[typeParam].isNull()) {
         Serial.println("AirQualityService: Missing required fields in Open-Meteo JSON.");
-        http.end();
         return false;
       }
       data.aqi = current[typeParam].as<int>();
@@ -70,7 +65,6 @@ bool AirQualityService::fetchAirQuality(const Config& config, AirQualityData &da
 
       Serial.printf("AirQualityService: Success! %s AQI: %d (%s)\n", config.aqi_type.c_str(), data.aqi, data.status.c_str());
 
-      http.end();
       return true;
     } else {
       Serial.printf("AirQualityService: JSON parsing failed: %s\n", error.c_str());
@@ -78,8 +72,6 @@ bool AirQualityService::fetchAirQuality(const Config& config, AirQualityData &da
   } else {
     Serial.printf("AirQualityService: API failed, HTTP Code: %d\n", httpCode);
   }
-
-  http.end();
   return false;
 }
 

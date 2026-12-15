@@ -1,7 +1,8 @@
 #include "CurrencyService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpFetch.h"
 
 bool CurrencyService::fetchRate(const String& base, const String& target, CurrencyData &data) {
     String safeBase = base;
@@ -20,17 +21,11 @@ bool CurrencyService::fetchRate(const String& base, const String& target, Curren
         String url = String(CURRENCY_API_URLS[i]) + safeBase + ".min.json";
         Serial.println("CurrencyService: Fetching currency from API (Attempt " + String(i + 1) + ") -> " + url);
 
-        HTTPClient http;
-        http.setReuse(false); 
-        http.begin(url);
-        http.setConnectTimeout(5000); 
-        http.setTimeout(5000);
-        int httpCode = http.GET();
+        String payload;
+        int httpCode = HttpFetch::getText(url, payload, 16384);
 
         if (httpCode == 200) {
-            String payload = http.getString();
-
-            DynamicJsonDocument filter(256);
+            StaticJsonDocument<256> filter;
             filter["date"] = true;
             filter[safeBase.c_str()][safeTarget.c_str()] = true; 
 
@@ -50,16 +45,14 @@ bool CurrencyService::fetchRate(const String& base, const String& target, Curren
                 
                 Serial.printf("CurrencyService: Success! %s -> %s = %.6f (Date: %s)\n", 
                               data.base.c_str(), data.target.c_str(), data.rate, data.date.c_str());
-                http.end();
                 return true; 
             } else {
-                Serial.println("CurrencyService: JSON parse failed or missing keys on this endpoint.");
+                Serial.printf("CurrencyService: JSON parse failed (%s, len=%u, base=%s, target=%s)\n",
+                              error.c_str(), static_cast<unsigned>(payload.length()), safeBase.c_str(), safeTarget.c_str());
             }
         } else {
             Serial.printf("CurrencyService: API failed, HTTP Code: %d\n", httpCode);
         }
-        
-        http.end();
 
         if (i == 0) {
             Serial.println("CurrencyService: Primary API failed. Switching to fallback...");

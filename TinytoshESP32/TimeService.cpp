@@ -6,6 +6,7 @@
 #include <time.h>
 
 #include "DisplayI18n.h"
+#include "HttpFetch.h"
 #include "LocationResponse.h"
 #include "zones.h"
 
@@ -27,19 +28,8 @@ bool TimeService::fetchLocationData(Config& config) {
       delay(1000);
     }
 
-    HTTPClient http;
-    http.setReuse(false);
-    if (!http.begin(LOCATION_API_URL)) {
-      Serial.println("TimeService: Could not initialize location request; keeping previous location.");
-      http.end();
-      return false;
-    }
-    http.setConnectTimeout(5000);
-    http.setTimeout(8000);
-    const int httpCode = http.GET();
-    if (httpCode == HTTP_CODE_OK) {
-      payload = http.getString();
-      http.end();
+    const int httpCode = HttpFetch::getText(LOCATION_API_URL, payload, 4096, 8000);
+    if (httpCode == HTTP_CODE_OK && payload.length() > 0) {
       gotResponse = true;
       break;
     }
@@ -50,7 +40,6 @@ bool TimeService::fetchLocationData(Config& config) {
     } else {
       Serial.printf("TimeService: ipwho.is attempt %d HTTP %d\n", attempt, httpCode);
     }
-    http.end();
     if (attempt < 2) delay(1500);
   }
 

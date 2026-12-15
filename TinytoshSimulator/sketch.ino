@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "DisplayI18n.h"
+#include "PixelMac.h"
 #include "images.h"
 #include "structs.h"
 
@@ -16,6 +17,9 @@ U8G2_FOR_ADAFRUIT_GFX u8g2;
 OneButton button;
 
 AppState appState;
+PixelMac::Companion pixelMac;
+bool demoSignals = false;
+uint32_t demoStart = 0;
 
 int currentScreen = 0;
 int currentSubScreen = 0;
@@ -2544,6 +2548,7 @@ bool isScreenEnabled(const AppState& state, int screenIndex) {
             }
             return true;
         }
+        case SCREEN_PIXEL_MAC: return config.show_pixel_mac;
         case SCREEN_BAMBU: {
             if (!config.show_bambu) return false;
             if (config.hide_empty_bambu) {
@@ -2573,10 +2578,15 @@ void drawScreen(int screenIndex, const AppState& state, int subIndex = 0) {
         case SCREEN_PC_MONITOR: drawPcScreen(state.pc); break;
         case SCREEN_PC_MEDIA: drawMediaScreen(state.media); break;
         case SCREEN_BAMBU: drawBambuScreen(state.bambu); break;
+        case SCREEN_PIXEL_MAC: PixelMac::draw(display, pixelMac.current()); break;
     }
 }
 
 void drawCurrentScreen(const AppState& state) {
+    if (pixelMac.isOverlayActive()) {
+        PixelMac::draw(display, pixelMac.current());
+        return;
+    }
     drawScreen(currentScreen, state, currentSubScreen);
 }
 
@@ -2797,6 +2807,7 @@ void switchToPreviousScreen(const AppState& state) {
 }
 
 void handleScreenNavigation(bool goToPrevious) {
+    pixelMac.cancelOverlay();
     if (goToPrevious) {
         Serial.println("Double Click: Switching to Previous Screen");
         switchToPreviousScreen(appState);
@@ -2805,6 +2816,7 @@ void handleScreenNavigation(bool goToPrevious) {
         switchToNextScreen(appState);
     }
     lastScreenSwitch = millis();
+    if (currentScreen == SCREEN_PIXEL_MAC) pixelMac.triggerManualWink(lastScreenSwitch);
 }
 
 void handleSingleClick() {
@@ -2816,6 +2828,7 @@ void handleDoubleClick() {
 }
 
 void handleLongPress() {
+    pixelMac.cancelOverlay();
     appState.config.screen_auto_cycle = !appState.config.screen_auto_cycle;
 
     if (appState.config.screen_auto_cycle) {
@@ -2833,6 +2846,49 @@ void handleLongPress() {
     display.display();
 
     lastScreenSwitch = millis();
+}
+
+// Тестовые сигналы доступны только в симуляторе. Обычный режим не прерывает просмотр экранов.
+void handleDemoClicks() {
+    if (button.getNumberClicks() == 3) {
+        demoSignals = !demoSignals;
+        demoStart = millis();
+        // Смена тестового набора не должна сама порождать событие восстановления Wi-Fi.
+        const auto step = pixelMac.schedule(demoStart, {}, currentScreen == SCREEN_PIXEL_MAC, true, false);
+        lastScreenSwitch += step.pausedMs;
+        if (step.restore) {
+            display.clearDisplay();
+            drawCurrentScreen(appState);
+            display.display();
+            memcpy(screenBufferNew, display.getBuffer(), sizeof screenBufferNew);
+        }
+        Serial.println(demoSignals ? "Pixel Mac demo ON" : "Pixel Mac demo OFF");
+    } else if (button.getNumberClicks() == 4) {
+        auto& enabled = appState.config.pixel_mac_reactions;
+        enabled = !enabled;
+        Serial.println(enabled ? "Pixel Mac popups ON" : "Pixel Mac popups OFF");
+    }
+}
+
+PixelMac::Signals simulatedSignals(uint32_t now) {
+    PixelMac::Signals s;
+    if (!demoSignals) return s;
+    const unsigned sec = ((now - demoStart) / 1000) % 72;
+    s.hasValidTime = true;
+    s.localHour = sec < 12 ? 8 : sec < 54 ? 14 : 23;
+    s.weatherFresh = sec < 18;
+    s.weatherCode = sec < 6 ? 61 : sec < 12 ? 73 : 0;
+    s.tempC = 32;
+    s.mediaPlaying = sec >= 18 && sec < 29;
+    s.pcFresh = sec >= 19 && sec < 36;
+    s.cpuPercent = 95;
+    s.bambuConfigured = true;
+    s.bambuState = sec < 20 ? PixelMac::BambuIdle :
+                   sec < 30 ? PixelMac::BambuRunning :
+                   sec < 48 ? PixelMac::BambuFinish :
+                   sec < 54 ? PixelMac::BambuRunning : PixelMac::BambuFailed;
+    s.wifiConnected = sec < 34 || sec >= 42;
+    return s;
 }
 
 void setup() {
@@ -2863,6 +2919,8 @@ void setup() {
     } else {
         button.setup(appState.config.button_pin, INPUT, false);
     }
+    pixelMac.seed(esp_random());
+    button.attachMultiClick(handleDemoClicks);
     button.attachClick(handleSingleClick);
     button.attachDoubleClick(handleDoubleClick);
     button.attachLongPressStart(handleLongPress);
@@ -2881,11 +2939,24 @@ void setup() {
 void loop() {
     button.tick();
 
-    if (appState.config.screen_auto_cycle) {
-        unsigned long intervalMs = (unsigned long)appState.config.screen_interval_sec * 1000;
-        if (millis() - lastScreenSwitch >= intervalMs) {
-            switchToNextScreen(appState);
-            lastScreenSwitch = millis();
+    uint32_t now = millis();
+    const auto& config = appState.config;
+    const auto step = pixelMac.schedule(now, simulatedSignals(now), currentScreen == SCREEN_PIXEL_MAC,
+                                        !config.show_pixel_mac, config.pixel_mac_reactions);
+    lastScreenSwitch += step.pausedMs;
+    if (config.screen_auto_cycle && step.switchDue(now, lastScreenSwitch, config.screen_interval_sec * 1000UL)) {
+        pixelMac.tick(now, false);
+        switchToNextScreen(appState);
+        now = lastScreenSwitch = millis();
+    }
+
+    const bool due = pixelMac.tick(now, currentScreen == SCREEN_PIXEL_MAC);
+    if (due || step.restore) {
+        display.clearDisplay();
+        drawCurrentScreen(appState);
+        if (step.restore || memcmp(screenBufferNew, display.getBuffer(), sizeof screenBufferNew) != 0) {
+            display.display();
+            memcpy(screenBufferNew, display.getBuffer(), sizeof screenBufferNew);
         }
     }
 }

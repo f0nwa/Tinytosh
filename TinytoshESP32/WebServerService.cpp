@@ -10,14 +10,20 @@
 #include <WiFiClientSecure.h>
 
 #include "ConfigManager.h"
+#include "BambuService.h"
+#include "BackgroundNetwork.h"
 #include "DataSyncService.h"
 #include "DisplayI18n.h"
 #include "DisplayService.h"
 #include "HardwareService.h"
+#include "FlightService.h"
 #include "IssService.h"
 #include "JsonSerializer.h"
 #include "OtaVersion.h"
+#include "PanelInput.h"
+#include "PanelSocket.h"
 #include "PcMonitorService.h"
+#include "RuntimeStats.h"
 #include "TimeService.h"
 #include "WeatherService.h"
 #if defined(__has_include) && __has_include("WebAssetsGz.h")
@@ -164,8 +170,118 @@ const char* readOtaBody(HTTPClient& http, size_t length, unsigned long idleTimeo
 }
 }
 
-WebServerService::WebServerService(int port, ConfigSaveCallback callback) : 
-  server(port), saveCallback(callback) {}
+namespace {
+const char* panelText(const char* s) { return s; }
+const char* panelText(const String& s) { return s.c_str(); }
+
+void recordTransfer(const PanelTransfer& tx, bool root) {
+  const uint32_t elapsed = millis() - tx.started;
+  if (root) {
+    runtimeStats.sampleRoot(millis(), ESP.getFreeHeap());
+    runtimeStats.sendingRoot = false;
+    runtimeStats.lastRootMs = elapsed;
+    runtimeStats.lastRootBytes = tx.bytes;
+    runtimeStats.root.record(elapsed);
+  }
+  if (tx.failure == PanelTransfer::None) return;
+  ++runtimeStats.aborted;
+  runtimeStats.lastAbortMs = millis();
+  switch (tx.failure) {
+    case PanelTransfer::Stalled: runtimeStats.lastError = "stalled"; break;
+    case PanelTransfer::Deadline: runtimeStats.lastError = "deadline"; break;
+    case PanelTransfer::Disconnected: runtimeStats.lastError = "disconnected"; break;
+    case PanelTransfer::NoMemory: runtimeStats.lastError = "no_memory"; break;
+    default: break;
+  }
+  Serial.printf("Panel: %s after %lu ms, %lu bytes, heap=%lu\n", runtimeStats.lastError,
+                (unsigned long)elapsed, (unsigned long)tx.bytes, (unsigned long)ESP.getFreeHeap());
+}
+}
+
+// Сохраняем парсер, ограничения и маршрутизацию WebServer. Подменяем только
+// поток чтения для GET, где ожидание неполной строки иначе задерживает OLED.
+void PanelServer::handleClient() {
+  if (_chain || _currentStatus == HC_WAIT_CLOSE) {
+    WebServer::handleClient();
+    return;
+  }
+  if (_currentStatus == HC_NONE) {
+    _currentClient = _server.accept();
+    if (!_currentClient) {
+      if (_nullDelay) delay(1);
+      return;
+    }
+    _currentStatus = HC_WAIT_READ;
+    _statusChange = millis();
+  }
+  if (_currentClient.connected()) {
+    if (!_currentClient.available()) {
+      if (millis() - _statusChange <= HTTP_MAX_DATA_WAIT) {
+        yield();
+        return;
+      }
+    } else if (_currentClient.peek() != 'G') {
+      // POST, в том числе потоковая загрузка OTA, остаётся в исходном обработчике.
+      WebServer::handleClient();
+      return;
+    } else {
+      const uint32_t start = millis();
+      runtimeStats.phase("get_headers", start);
+      _currentClient.setTimeout(HTTP_MAX_SEND_WAIT);
+      PanelInput<NetworkClient> input(_currentClient, []() -> uint32_t { return millis(); }, serviceUi);
+      const bool parsed = _parseRequest(input);
+      runtimeStats.headers.record(millis() - start);
+      runtimeStats.phase("http", millis());
+      if (parsed) {
+        _contentLength = CONTENT_LENGTH_NOT_SET;
+        _responseCode = 0;
+        _clearResponseHeaders();
+        _handleRequest();
+      }
+    }
+  }
+  _currentClient = NetworkClient();
+  _currentStatus = HC_NONE;
+  _currentUpload.reset();
+  _currentRaw.reset();
+}
+
+int PanelServer::writeSome(const char* data, size_t size) {
+  return PanelSocket::writeSome(client().fd(), data, size, &runtimeStats.socketError);
+}
+
+void PanelServer::disconnect() {
+  extern DataSyncService dataSyncService;
+  runtimeStats.abortSocketError = runtimeStats.socketError;
+  runtimeStats.abortRoot = runtimeStats.sendingRoot;
+  runtimeStats.abortSync = dataSyncService.isSyncRunning();
+  runtimeStats.abortHeap = ESP.getFreeHeap();
+  runtimeStats.abortBlock = ESP.getMaxAllocHeap();
+  client().stop();
+}
+
+bool PanelServer::beginPanel(PanelTransfer& tx, const char* mime, size_t size) {
+  runtimeStats.socketError = 0;
+  if (!PanelSocket::prepare(client().fd())) return tx.abort(*this, PanelTransfer::Disconnected);
+  setContentLength(size);
+  String header;
+  _prepareHeader(header, 200, mime, size);
+  // WebServer пишет завершающий CRLF напрямую через блокирующий NetworkClient.
+  // Сохраняем выбранный библиотекой режим HTTP/1.0 или 1.1 и завершаем ответ сами.
+  panelChunked = _chunked;
+  _chunked = false;
+  if (!header.endsWith("\r\n\r\n")) return tx.abort(*this, PanelTransfer::NoMemory);
+  return tx.write(*this, header.c_str(), header.length());
+}
+
+void PanelServer::sendPanel(const char* mime, const char* data, size_t size) {
+  PanelTransfer tx(millis());
+  if (beginPanel(tx, mime, size)) tx.write(*this, data, size);
+  recordTransfer(tx, false);
+}
+
+WebServerService::WebServerService(int port, ConfigSaveCallback callback, void (*serviceUi)()) :
+  server(port, serviceUi), saveCallback(callback) {}
 
 void WebServerService::setAppState(AppState* appState) {
   state = appState;
@@ -185,6 +301,7 @@ void WebServerService::begin() {
   server.on("/config/import", HTTP_POST, [this](){ this->handleConfigImport(); });
   server.on("/save", HTTP_POST, [this](){ this->handleSave(); });
   server.on("/update", HTTP_GET, [this](){ this->handleUpdate(); });
+  server.on("/diagnostics", HTTP_GET, [this](){ this->handleDiagnostics(); });
   server.on("/status", HTTP_GET, [this](){ this->handleStatus(); });
   server.on("/pc-stats", HTTP_POST, [this](){ this->handlePcStats(); });
   server.on("/usb-reconnect", HTTP_POST, [this](){ this->handleUsbReconnect(); });
@@ -216,17 +333,25 @@ void WebServerService::handleClient() {
 }
 
 void WebServerService::handleRoot() {
-  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
-  server.send(HTTP_OK, "text/html", ""); 
-
-  String chunk;
-  chunk.reserve(4096);
+  PanelTransfer tx(millis());
+  runtimeStats.phase("root", tx.started);
+  runtimeStats.sendingRoot = true;
+  runtimeStats.rootAt = runtimeStats.rootPrevious = tx.started;
+  runtimeStats.rootPolls = runtimeStats.rootPollGap = 0;
+  extern DataSyncService dataSyncService;
+  runtimeStats.rootSync = dataSyncService.isSyncRunning();
+  runtimeStats.rootHeapStart = runtimeStats.rootHeapMin = ESP.getFreeHeap();
+  runtimeStats.rootBlockStart = ESP.getMaxAllocHeap();
+  if (!server.beginPanel(tx, "text/html", CONTENT_LENGTH_UNKNOWN)) {
+    recordTransfer(tx, true);
+    return;
+  }
+  PanelBody body(server.chunkedResponse());
   auto add = [&](const auto& text) {
-    chunk.concat(text);
-    if (chunk.length() > 2048) {
-      server.sendContent(chunk);
-      chunk.remove(0);
-    }
+    if (tx.failure != PanelTransfer::None) return;
+    const char* data = panelText(text);
+    if (!data) tx.abort(server, PanelTransfer::NoMemory);
+    else body.append(tx, server, data, strlen(data));
   };
 
   Config& config = state->config;
@@ -442,6 +567,7 @@ void WebServerService::handleRoot() {
       case SCREEN_STOCK: targetId = "showStock"; break;
       case SCREEN_PC_MONITOR: targetId = "showPc"; break;
       case SCREEN_PC_MEDIA: targetId = "showMedia"; break;
+      case SCREEN_PIXEL_MAC: targetId = "showPixelMac"; break;
       case SCREEN_BAMBU: targetId = "showBambu"; break;
     }
     
@@ -907,6 +1033,16 @@ void WebServerService::handleRoot() {
               break;
           }
 
+          case SCREEN_PIXEL_MAC: {
+              add("<div class='panel' id='panel-" + String(screenId) + "'>");
+              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showPixelMac' name='show_pixel_mac' value='1' " + String(config.show_pixel_mac ? "checked" : "") + "> Pixel Macintosh</label>");
+              add("<div id='pixelMacContent' class='collapsible'>");
+              add("<label class='checkbox-label'><input type='checkbox' id='pixelMacReactions' name='pixel_mac_reactions' value='1' " + String(config.pixel_mac_reactions ? "checked" : "") + "> Pop-up reactions (Wi-Fi &amp; printer)</label>");
+              add("<p class='help-text mt-0'>Show brief 4-second reactions over other screens when Wi-Fi or Bambu printer status changes.</p>");
+              add("</div></div>");
+              break;
+          }
+
           case SCREEN_BAMBU: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
               add("<label class='checkbox-label mt-0'><input type='checkbox' id='showBambu' name='show_bambu' value='1' " + String(config.show_bambu ? "checked" : "") + "> Bambu 3D Printer Screen</label>");
@@ -984,10 +1120,9 @@ void WebServerService::handleRoot() {
   add("<script src='/i18n.js?v=" WEB_I18N_JS_VER "'></script>");
   add("<script src='/app.js?v=" WEB_APP_JS_VER "'></script></div></body></html>");
 
-  if (chunk.length() > 0) {
-    server.sendContent(chunk);
-  }
-  server.sendContent(""); 
+  body.finish(tx, server);
+  runtimeStats.rootWrite.record(body.maxWriteMs);
+  recordTransfer(tx, true);
 }
 
 void WebServerService::handleStyleCss() {
@@ -995,9 +1130,9 @@ void WebServerService::handleStyleCss() {
 #if TINYTOSH_HAS_GZIP_ASSETS
   server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Vary", "Accept-Encoding");
-  server.send_P(HTTP_OK, "text/css; charset=utf-8", reinterpret_cast<const char*>(WEB_STYLE_CSS_GZ), WEB_STYLE_CSS_GZ_LEN);
+  server.sendPanel("text/css; charset=utf-8", reinterpret_cast<const char*>(WEB_STYLE_CSS_GZ), WEB_STYLE_CSS_GZ_LEN);
 #else
-  server.send_P(HTTP_OK, "text/css; charset=utf-8", WEB_STYLE_CSS);
+  server.sendPanel("text/css; charset=utf-8", WEB_STYLE_CSS, strlen_P(WEB_STYLE_CSS));
 #endif
 }
 
@@ -1006,9 +1141,9 @@ void WebServerService::handleI18nScript() {
 #if TINYTOSH_HAS_GZIP_ASSETS
   server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Vary", "Accept-Encoding");
-  server.send_P(HTTP_OK, "application/javascript; charset=utf-8", reinterpret_cast<const char*>(WEB_I18N_JS_GZ), WEB_I18N_JS_GZ_LEN);
+  server.sendPanel("application/javascript; charset=utf-8", reinterpret_cast<const char*>(WEB_I18N_JS_GZ), WEB_I18N_JS_GZ_LEN);
 #else
-  server.send_P(HTTP_OK, "application/javascript; charset=utf-8", WEB_I18N_SCRIPT);
+  server.sendPanel("application/javascript; charset=utf-8", WEB_I18N_SCRIPT, strlen_P(WEB_I18N_SCRIPT));
 #endif
 }
 
@@ -1017,9 +1152,9 @@ void WebServerService::handleAppScript() {
 #if TINYTOSH_HAS_GZIP_ASSETS
   server.sendHeader("Content-Encoding", "gzip");
   server.sendHeader("Vary", "Accept-Encoding");
-  server.send_P(HTTP_OK, "application/javascript; charset=utf-8", reinterpret_cast<const char*>(WEB_APP_JS_GZ), WEB_APP_JS_GZ_LEN);
+  server.sendPanel("application/javascript; charset=utf-8", reinterpret_cast<const char*>(WEB_APP_JS_GZ), WEB_APP_JS_GZ_LEN);
 #else
-  server.send_P(HTTP_OK, "application/javascript; charset=utf-8", WEB_APP_JS);
+  server.sendPanel("application/javascript; charset=utf-8", WEB_APP_JS, strlen_P(WEB_APP_JS));
 #endif
 }
 
@@ -1407,7 +1542,7 @@ void WebServerService::handleConfigExport() {
   }
   server.sendHeader("Content-Disposition", "attachment; filename=\"" + filename + "\"");
   server.sendHeader("Cache-Control", "no-store");
-  server.send(HTTP_OK, "application/json; charset=utf-8", json);
+  server.sendPanel("application/json; charset=utf-8", json);
 }
 
 void WebServerService::handleConfigImport() {
@@ -1516,12 +1651,98 @@ void WebServerService::handleUpdate() {
     return;
   }
   String jsonResponse = JsonSerializer::buildAppStateJson(*state);
-  server.send(HTTP_OK, "application/json", jsonResponse);
+  if (!jsonResponse.length()) {
+    server.send(503, "application/json", "{}");
+    return;
+  }
+  server.sendPanel("application/json", jsonResponse);
 }
 
 void WebServerService::handleStatus() {
   String jsonResponse = JsonSerializer::buildStatusJson(*state);
-  server.send(HTTP_OK, "application/json", jsonResponse);
+  if (!jsonResponse.length()) {
+    server.send(503, "application/json", "{}");
+    return;
+  }
+  server.sendPanel("application/json", jsonResponse);
+}
+
+void WebServerService::handleDiagnostics() {
+  const auto& stats = runtimeStats;
+  extern BambuService bambuService;
+  extern DataSyncService dataSyncService;
+  extern FlightService flightService;
+  extern unsigned long loopStartMs;
+  const auto& flight = flightService.timing;
+  StaticJsonDocument<JSON_OBJECT_SIZE(68)> doc;
+  doc["build"] = TINYTOSH_FW_VERSION;
+  doc["loop_start_ms"] = loopStartMs;
+  doc["flight_enabled"] = state->config.show_flight;
+  doc["flight_phase"] = flight.phase();
+  doc["flight_active_ms"] = flight.elapsed(millis());
+  doc["flight_last_ms"] = flight.lastMs.load();
+  doc["flight_last_ok"] = flight.ok.load();
+  doc["flight_list_ms"] = flight.listMs.load();
+  doc["flight_route_ms"] = flight.routeMs.load();
+  doc["flight_details_ms"] = flight.detailMs.load();
+  doc["sync_stack_min_free"] = BackgroundNetwork::syncStack.load();
+  doc["bambu_stack_min_free"] = BackgroundNetwork::bambuStack.load();
+  doc["bambu_configured"] = state->config.show_bambu && state->config.bambu_sn.length() > 0;
+  doc["bambu_hide_empty"] = state->config.hide_empty_bambu;
+  doc["bambu_phase"] = bambuService.phase.load();
+  doc["bambu_last_error"] = bambuService.lastError.load();
+  doc["bambu_mqtt_rc"] = bambuService.mqttResult.load();
+  doc["bambu_attempts"] = bambuService.attempts.load();
+  doc["bambu_connect_ms"] = bambuService.connectMs.load();
+  doc["bambu_last_report_ms"] = bambuService.lastReportAt.load();
+  doc["bambu_reports"] = bambuService.reports.load();
+  doc["bambu_report_errors"] = bambuService.reportErrors.load();
+  doc["bambu_max_payload"] = bambuService.maxPayload.load();
+  doc["sync_active"] = dataSyncService.isSyncRunning();
+  doc["root_sync"] = stats.rootSync;
+  doc["root_heap_start"] = stats.rootHeapStart;
+  doc["root_block_start"] = stats.rootBlockStart;
+  doc["abort_root"] = stats.abortRoot;
+  doc["abort_sync"] = stats.abortSync;
+  doc["abort_heap"] = stats.abortHeap;
+  doc["abort_block"] = stats.abortBlock;
+  doc["abort_socket"] = PanelSocket::describe(stats.abortSocketError);
+  doc["abort_errno"] = stats.abortSocketError;
+  doc["boot_id"] = stats.bootId;
+  doc["uptime_ms"] = millis();
+  doc["button_gap_at_ms"] = stats.buttonPeakAt;
+  doc["button_gap_phase"] = stats.buttonCause;
+  doc["button_phase_ms"] = stats.buttonCauseMs;
+  doc["transition_frame_max_ms"] = stats.transitionFrame.ms;
+  doc["get_headers_max_ms"] = stats.headers.ms;
+  doc["root_last_at_ms"] = stats.rootAt;
+  doc["root_ui_polls"] = stats.rootPolls;
+  doc["root_ui_gap_ms"] = stats.rootPollGap;
+  doc["root_heap_min"] = stats.rootHeapMin;
+  doc["heap_free"] = ESP.getFreeHeap();
+  doc["heap_min"] = ESP.getMinFreeHeap();
+  doc["heap_largest_block"] = ESP.getMaxAllocHeap();
+  doc["loop_stack_min_free"] = uxTaskGetStackHighWaterMark(nullptr);
+  doc["loop_gap_max_ms"] = stats.loop.ms;
+  doc["button_gap_max_ms"] = stats.button.ms;
+  doc["http_max_ms"] = stats.http.ms;
+  doc["bambu_loop_max_ms"] = stats.bambu.ms;
+  doc["draw_max_ms"] = stats.draw.ms;
+  doc["flush_max_ms"] = stats.flush.ms;
+  doc["root_last_ms"] = stats.lastRootMs;
+  doc["root_last_bytes"] = stats.lastRootBytes;
+  doc["root_max_ms"] = stats.root.ms;
+  doc["root_chunk_max_ms"] = stats.rootWrite.ms;
+  doc["panel_aborts"] = stats.aborted;
+  doc["last_abort_at_ms"] = stats.lastAbortMs;
+  doc["last_panel_error"] = stats.lastError;
+  String json;
+  server.sendHeader("Cache-Control", "no-store");
+  if (doc.overflowed() || !json.reserve(measureJson(doc)) || !serializeJson(doc, json)) {
+    server.send(500, "application/json", "{}");
+    return;
+  }
+  server.sendPanel("application/json", json);
 }
 
 void WebServerService::handlePcStats() {

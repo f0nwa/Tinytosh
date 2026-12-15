@@ -1,29 +1,21 @@
 #include "IssService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpFetch.h"
 
 IssService::IssService() {}
 
 bool IssService::fetchPosition(const String& units, IssData& sample) {
-  HTTPClient http;
   String url = String(ISS_API_URL) + "?units=" + units;
   Serial.println("IssService: Fetching ISS position -> " + url);
 
-  http.setReuse(false);
-  http.begin(url);
-  http.setConnectTimeout(5000);
-  http.setTimeout(5000);
-
-  int httpCode = http.GET();
+  String payload;
+  int httpCode = HttpFetch::getText(url, payload, 4096);
   if (httpCode != HTTP_CODE_OK) {
     Serial.printf("IssService: HTTP GET failed, code: %d\n", httpCode);
-    http.end();
     return false;
   }
-
-  String payload = http.getString();
-  http.end();
 
   DynamicJsonDocument filter(128);
   filter["latitude"] = true;
@@ -91,16 +83,10 @@ bool IssService::fetchIss(const Config& config, IssData& data, bool resolveDirec
   String coordsUrl = String(COORDINATES_API_URL) + String(fresh.latitude, 4) + "," + String(fresh.longitude, 4);
   Serial.println("IssService: Fetching country below -> " + coordsUrl);
 
-  HTTPClient coordsHttp;
-  coordsHttp.setReuse(false);
-  coordsHttp.begin(coordsUrl);
-  coordsHttp.setConnectTimeout(5000);
-  coordsHttp.setTimeout(5000);
-
-  int coordsCode = coordsHttp.GET();
+  String coordsPayload;
+  int coordsCode = HttpFetch::getText(coordsUrl, coordsPayload, 2048);
   if (coordsCode == HTTP_CODE_OK) {
-    String coordsPayload = coordsHttp.getString();
-    DynamicJsonDocument coordsFilter(64);
+    StaticJsonDocument<64> coordsFilter;
     coordsFilter["country_code"] = true;
 
     DynamicJsonDocument coordsDoc(128);
@@ -110,7 +96,6 @@ bool IssService::fetchIss(const Config& config, IssData& data, bool resolveDirec
   } else {
     Serial.printf("IssService: Country lookup failed, code: %d\n", coordsCode);
   }
-  coordsHttp.end();
 
   fresh.fetched_at_ms = millis();
   data = fresh;

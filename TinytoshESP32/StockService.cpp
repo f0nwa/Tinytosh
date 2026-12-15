@@ -39,28 +39,31 @@ bool StockService::fetchStock(const String& symbol, StockData &data) {
     client.setHandshakeTimeout(10);
     
     for (int i = 0; i < 2; i++) {
-        String url = String(STOCK_API_URLS[i]) + encodedSymbol;
+        String url = String(STOCK_API_URLS[i]) + encodedSymbol + "?range=1d&interval=1d";
         Serial.println("StockService: Fetching stock data from Yahoo Finance (Attempt " + String(i + 1) + ") -> " + url);
 
         HTTPClient http;
-        http.setReuse(false); 
+        http.setReuse(false);
+        http.useHTTP10(true);
         
-        http.begin(client, url);
+        if (!http.begin(client, url)) {
+            Serial.println("StockService: Failed to initialize HTTP request.");
+            continue;
+        }
         http.setConnectTimeout(10000); 
         http.setTimeout(10000);        
         
         int httpCode = http.GET();
 
         if (httpCode == 200) {
-            String payload = http.getString();
-            DynamicJsonDocument filter(256);
+            StaticJsonDocument<256> filter;
             filter["chart"]["result"][0]["meta"]["symbol"] = true;
             filter["chart"]["result"][0]["meta"]["shortName"] = true;
             filter["chart"]["result"][0]["meta"]["regularMarketPrice"] = true;
             filter["chart"]["result"][0]["meta"]["chartPreviousClose"] = true;
 
             DynamicJsonDocument doc(1024);
-            DeserializationError error = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
+            DeserializationError error = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
 
             if (!error) {
                 JsonArray resultArray = doc["chart"]["result"];

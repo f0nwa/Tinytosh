@@ -30,6 +30,7 @@
 !/TinytoshESP32/scripts/*.py
 !/TinytoshESP32/web/*.css
 !/tests/*.cpp
+!/tests/pixel_mac_ui_test.cjs
 
 # Desktop frontend.
 !/TinytoshPC/.gitignore

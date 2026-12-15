@@ -22,6 +22,7 @@
 #include "MoonService.h"
 #include "NightModeService.h"
 #include "PcMonitorService.h"
+#include "RuntimeStats.h"
 #include "PopulationService.h"
 #include "StockService.h"
 #include "structs.h"
@@ -53,6 +54,12 @@ document.addEventListener('DOMContentLoaded',function(){
     'Erase':'Сбросить',
     'Update':'Обновить прошивку (.bin)',
     'Update Firmware':'Обновить прошивку',
+    'Upload new firmware':'Загрузить новую прошивку',
+    '* May not function inside captive portal, open in browser http://192.168.4.1':'* В окне входа в сеть может не работать — откройте в браузере http://192.168.4.1',
+    'Update failed!':'Ошибка обновления!',
+    'Reboot device and try again':'Перезагрузите устройство и попробуйте снова',
+    'Update successful.':'Обновление успешно.',
+    'Device rebooting now...':'Устройство перезагружается…',
     'Save':'Сохранить',
     'Refresh':'Обновить список',
     'Erase WiFi config':'Сбросить настройки Wi-Fi',
@@ -87,6 +94,8 @@ AppState appState;
 
 // Forward declarations of callbacks
 void updateAllDataCallback();
+void servicePanelUi();
+void updateDisplay(bool allowBackground);
 void handleSingleClick();
 void handleDoubleClick();
 void handleLongPress();
@@ -94,7 +103,7 @@ void handleLongPress();
 // Service Instances
 ConfigManager configManager(PREF_NAMESPACE);
 DisplayService displayService(128, 64, -1);
-WebServerService webServerService(80, updateAllDataCallback);
+WebServerService webServerService(80, updateAllDataCallback, servicePanelUi);
 WiFiManager wifiManager;
 HardwareService hardwareService(handleSingleClick, handleDoubleClick, handleLongPress);
 TimeService timeService;
@@ -115,9 +124,12 @@ DataSyncService dataSyncService;
 NightModeService nightModeService;
 
 constexpr unsigned long LONG_PRESS_BANNER_MS = 1000UL;
+constexpr unsigned long PIXEL_MAC_PC_FRESH_MS = 15000UL;
+constexpr unsigned long PIXEL_MAC_WEATHER_FRESH_MS = 7200000UL;
 unsigned long lastScreenSwitch = 0;
 bool statusOverlayActive = false;
 unsigned long statusOverlayStartedAt = 0;
+unsigned long statusOverlayDuration = LONG_PRESS_BANNER_MS;
 bool wifiPortalActive = false;
 bool recoveryPortalMode = false;
 bool portalOverlayActive = false;
@@ -125,14 +137,70 @@ bool webServerStarted = false;
 bool wifiEventRegistered = false;
 bool wifiModemSleepEnabled = false;
 
+PixelMac::BambuState classifyBambuStatus(const String& rawStatus) {
+  if (rawStatus.length() == 0 || rawStatus.equalsIgnoreCase("SYNCING")) return PixelMac::BambuUnknown;
+  if (rawStatus.equalsIgnoreCase("IDLE")) return PixelMac::BambuIdle;
+  if (rawStatus.equalsIgnoreCase("PREPARE")) return PixelMac::BambuPrepare;
+  if (rawStatus.equalsIgnoreCase("RUNNING")) return PixelMac::BambuRunning;
+  if (rawStatus.equalsIgnoreCase("PAUSE") || rawStatus.equalsIgnoreCase("PAUSED")) return PixelMac::BambuPaused;
+  if (rawStatus.equalsIgnoreCase("FINISH") || rawStatus.equalsIgnoreCase("FINISHED")) return PixelMac::BambuFinish;
+  if (rawStatus.equalsIgnoreCase("FAILED")) return PixelMac::BambuFailed;
+  return PixelMac::BambuUnknown;
+}
+
+PixelMac::Signals buildPixelMacSignals(unsigned long now) {
+  PixelMac::Signals sig;
+  sig.wifiConnected = (WiFi.status() == WL_CONNECTED);
+
+  struct tm timeinfo;
+  if (TimeService::tryGetLocalTime(timeinfo)) {
+    sig.hasValidTime = true;
+    sig.localHour = static_cast<int8_t>(timeinfo.tm_hour);
+  }
+
+  if (appState.config.show_weather &&
+      appState.weather.last_success_ms != 0 &&
+      !isnan(appState.weather.temp) &&
+      (now - appState.weather.last_success_ms) < PIXEL_MAC_WEATHER_FRESH_MS) {
+    sig.weatherFresh = true;
+    sig.weatherCode = static_cast<int16_t>(appState.weather.weather_code);
+    sig.tempC = (appState.config.temp_unit == "F")
+        ? ((appState.weather.temp - 32.0f) * (5.0f / 9.0f))
+        : appState.weather.temp;
+  }
+
+  if (appState.pc.last_update != 0 && (now - appState.pc.last_update) < PIXEL_MAC_PC_FRESH_MS) {
+    sig.pcFresh = true;
+    float cpu = constrain(appState.pc.cpu_percent, 0.0f, 100.0f);
+    float mem = constrain(appState.pc.mem_percent, 0.0f, 100.0f);
+    sig.cpuPercent = static_cast<uint8_t>(cpu + 0.5f);
+    sig.memPercent = static_cast<uint8_t>(mem + 0.5f);
+  }
+
+  if (appState.media.last_update != 0 &&
+      (now - appState.media.last_update) < PIXEL_MAC_PC_FRESH_MS &&
+      appState.media.status.equalsIgnoreCase("playing")) {
+    sig.mediaPlaying = true;
+  }
+
+  sig.bambuConfigured = appState.config.show_bambu && appState.config.bambu_sn.length() > 0;
+  sig.printerEpoch = bambuService.printerGeneration();
+  if (sig.bambuConfigured) {
+    sig.bambuState = classifyBambuStatus(appState.bambu.status);
+  }
+  return sig;
+}
+
 // Core Application Logic
 
 void handleScreenNavigation(bool goToPrevious) {
+  unsigned long now = millis();
   statusOverlayActive = false;
+  displayService.cancelPixelMacOverlay();
   if (portalOverlayActive) {
     portalOverlayActive = false;
     displayService.jumpToFirstEnabledScreen(appState);
-    lastScreenSwitch = millis();
+    lastScreenSwitch = now;
     nightModeService.recordInteraction();
     return;
   }
@@ -156,7 +224,12 @@ void handleScreenNavigation(bool goToPrevious) {
     }
   }
 
-  lastScreenSwitch = millis();
+  now = millis();
+  if (displayService.showingPixelMac() && !nightModeService.isLatched()) {
+    displayService.onManualPixelMacOpen(now);
+  }
+
+  lastScreenSwitch = now;
   nightModeService.recordInteraction();
 }
 
@@ -169,6 +242,7 @@ void handleDoubleClick() {
 }
 
 void handleLongPress() {
+  displayService.cancelPixelMacOverlay();
   appState.config.screen_auto_cycle = !appState.config.screen_auto_cycle;
   bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
 
@@ -187,23 +261,16 @@ void handleLongPress() {
   unsigned long now = millis();
   statusOverlayActive = true;
   statusOverlayStartedAt = now;
+  statusOverlayDuration = LONG_PRESS_BANNER_MS;
   lastScreenSwitch = now;
   nightModeService.recordInteraction();
 }
 
-// Full Data Sync (Cold Boot)
-void updateAllData() {
-  dataSyncService.bumpConfigGeneration();
-  bambuService.onConfigChanged();
-  nightModeService.reset();
-  dataSyncService.runFullSync(appState);
-  displayService.jumpToFirstEnabledScreen(appState);
-  lastScreenSwitch = millis();
-}
-
-// Non-blocking Resync (Config Save via Web UI / USB)
+// Единый фоновый запуск после подключения или применения настроек.
 void scheduleBackgroundResync() {
+  displayService.cancelPixelMacOverlay();
   bambuService.onConfigChanged();
+  bambuService.pauseTlsForSync(0);
   nightModeService.reset();
   displayService.jumpToFirstEnabledScreen(appState);
   lastScreenSwitch = millis();
@@ -225,7 +292,7 @@ void initDeviceIdFromMac() {
   }
 }
 
-void startStaNetworking(bool runInitialSync) {
+void startStaNetworking(bool showConnectionInfo) {
   bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
 
   // Shut down SoftAP left over from captive portal so lwIP routes DNS/HTTP cleanly via STA
@@ -258,7 +325,8 @@ void startStaNetworking(bool runInitialSync) {
     webServerStarted = true;
   }
 
-  if (runInitialSync) {
+  scheduleBackgroundResync();
+  if (showConnectionInfo) {
     displayService.showOLEDStatus({
         DisplayI18n::text(DisplayI18n::TextKey::ConnectedToWifi, ru),
         "",
@@ -267,14 +335,15 @@ void startStaNetworking(bool runInitialSync) {
         "",
         DisplayI18n::text(DisplayI18n::TextKey::Loading, ru)
     }, true);
-    delay(3000);
-    updateAllData();
-  } else {
-    scheduleBackgroundResync();
+    // Сохраняем IP на экране, но уже принимаем HTTP, USB и касания.
+    statusOverlayActive = true;
+    statusOverlayDuration = 3000;
+    statusOverlayStartedAt = millis();
   }
 }
 
 void setup() {
+  runtimeStats.bootId = esp_random();
   pcMonitorService.begin();
   delay(100);
 
@@ -284,6 +353,7 @@ void setup() {
 
   displayService.begin(appState.config.sda_pin, appState.config.scl_pin);
   displayService.setDisplayLanguage(appState.config.display_lang);
+  displayService.seedPixelMac(esp_random());
   delay(3000);
 
   bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
@@ -302,6 +372,9 @@ void setup() {
       Serial.println("Recovery Mode triggered via boot button gesture.");
     }
   }
+
+  displayService.showOLEDStatus({"\n", "\n", "\n", "\n", "Tinytosh", "\n", "v" TINYTOSH_FW_VERSION}, true);
+  delay(1500);
 
   displayService.showOLEDStatus({"\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::Starting, ru), "\n", "\n", DisplayI18n::text(DisplayI18n::TextKey::ConfigLoaded, ru)}, true);
   bambuService.begin(&appState.config, &appState.bambu);
@@ -352,7 +425,34 @@ void setup() {
   }
 }
 
+void pollButton() {
+  runtimeStats.buttonPoll(millis());
+  hardwareService.tick();
+}
+
+// Во время передачи не возвращаемся в HTTP, не читаем USB и не подменяем данные,
+// по которым handleRoot() строит страницу. Кнопка и OLED остаются в том же потоке.
+void servicePanelUi() {
+  const char* previous = runtimeStats.phaseName;
+  if (runtimeStats.sendingRoot) {
+    ++runtimeStats.rootPolls;
+    runtimeStats.sampleRoot(millis(), ESP.getFreeHeap());
+  }
+  pollButton();
+  runtimeStats.phase("display", millis());
+  updateDisplay(false);
+  runtimeStats.phase(previous, millis());
+}
+
 void loop() {
+  runtimeStats.phase("system", millis());
+  const uint32_t gap = runtimeStats.loop.sample(millis());
+  if (gap >= 1000) {
+    Serial.printf("Loop: gap=%lu ms, maxButtonGap=%lu ms, heap=%lu, minHeap=%lu, sync=%d\n",
+                  (unsigned long)gap, (unsigned long)runtimeStats.button.ms,
+                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                  dataSyncService.isSyncRunning());
+  }
   if (loopStartMs == 0) {
     loopStartMs = millis();
   }
@@ -397,13 +497,23 @@ void loop() {
 
   PcMonitorService::tickUsbReconnect();
   if (webServerStarted) {
+    pollButton();
+    const uint32_t started = millis();
+    runtimeStats.phase("http", started);
     webServerService.handleClient();
+    const uint32_t elapsed = millis() - started;
+    runtimeStats.http.record(elapsed);
+    if (elapsed >= 1000) Serial.printf("HTTP: %lu ms\n", (unsigned long)elapsed);
   }
   if (!wifiPortalActive) {
+    const uint32_t started = millis();
+    runtimeStats.phase("bambu", started);
     bambuService.loop();
+    runtimeStats.bambu.record(millis() - started);
   }
-  hardwareService.tick();
+  pollButton();
 
+  runtimeStats.phase("usb", millis());
   if (pcMonitorService.handleSerial(appState)) {
     Serial.println("Config updated via USB! Saving and scheduling background sync...");
     if (configManager.saveConfig(appState.config)) {
@@ -416,6 +526,11 @@ void loop() {
     }
   }
 
+  runtimeStats.phase("display", millis());
+  updateDisplay(true);
+}
+
+void updateDisplay(bool allowBackground) {
   if (recoveryPortalMode || portalOverlayActive) {
     return;
   }
@@ -436,23 +551,45 @@ void loop() {
   }
 
   // 2. Scheduled Data Refresh (Non-Blocking via FreeRTOS Task)
-  if (!wifiPortalActive) {
+  if (allowBackground && !wifiPortalActive) {
+    runtimeStats.phase("background", millis());
     dataSyncService.applyPendingBackgroundResult(appState);
     dataSyncService.maybeStartBackgroundSync(appState, nightModeService.isLatched());
+    runtimeStats.phase("display", millis());
   }
 
-  if (statusOverlayActive && (millis() - statusOverlayStartedAt >= LONG_PRESS_BANNER_MS)) {
+  unsigned long now = millis();
+  if (statusOverlayActive && (now - statusOverlayStartedAt >= statusOverlayDuration)) {
     statusOverlayActive = false;
+    lastScreenSwitch = now;
   }
 
-  // 3. Auto Screen Switching Logic
-  if (!statusOverlayActive && appState.config.screen_auto_cycle && !nightModeService.isLatched()) {
-    unsigned long intervalMs = IntervalLimits::screenIntervalToMs(appState.config.screen_interval_sec);
-
-    if (millis() - lastScreenSwitch >= intervalMs) {
-      displayService.switchToNextScreen(appState);
-      lastScreenSwitch = millis();
+  // Между кадрами перехода продолжают работать кнопка и HTTP. Время
+  // показа нового экрана отсчитываем с последнего кадра перехода.
+  if (displayService.transitioning()) {
+    if (statusOverlayActive || nightModeService.isLatched() || dataSyncService.isOtaActive()) {
+      displayService.cancelTransition();
+    } else {
+      runtimeStats.phase("transition", millis());
+      displayService.tickTransition();
+      if (!displayService.transitioning()) lastScreenSwitch = millis();
+      return;
     }
+  }
+
+  // Событие учитывается до смены экрана, в том числе на самой границе интервала.
+  const bool pmBlocked = statusOverlayActive || nightModeService.isLatched() ||
+                         dataSyncService.isOtaActive() || !appState.config.show_pixel_mac;
+  const auto step = displayService.schedulePixelMac(now, buildPixelMacSignals(now),
+                                                    pmBlocked, appState.config.pixel_mac_reactions);
+  lastScreenSwitch += step.pausedMs;
+
+  if (!statusOverlayActive && appState.config.screen_auto_cycle && !nightModeService.isLatched() &&
+      step.switchDue(now, lastScreenSwitch, IntervalLimits::screenIntervalToMs(appState.config.screen_interval_sec))) {
+    displayService.updatePixelMac(now, false);
+    displayService.switchToNextScreen(appState);
+    now = lastScreenSwitch = millis();
+    if (displayService.transitioning()) return;
   }
 
   // 4. Screen Redraw & Visual Action Logic
@@ -471,6 +608,8 @@ void loop() {
     }
   }
 
+  const bool ownPixelMacVisible = displayService.showingPixelMac() && !pmBlocked;
+  const bool faceDue = displayService.updatePixelMac(now, ownPixelMacVisible);
   if (statusOverlayActive) {
     return;
   }
@@ -490,7 +629,10 @@ void loop() {
 
     unsigned long refreshInterval = nightModeService.getRefreshIntervalMs(activeAction);
 
-    if (nightModeService.isRedrawDue(refreshInterval)) {
+    const bool animateFace = ownPixelMacVisible || displayService.isPixelMacOverlayActive();
+    const bool redraw = step.restore ||
+        (animateFace ? faceDue : nightModeService.isRedrawDue(refreshInterval));
+    if (redraw) {
       if (nightModeService.isLatched()) {
         if (activeAction == 1 || isTemporarilyAwake) {
           displayService.setContrast(true);
@@ -501,8 +643,12 @@ void loop() {
         displayService.setContrast(false);
       }
 
-      displayService.drawCurrentScreen(appState);
+      const uint32_t drawStart = millis();
+      displayService.drawCurrentScreen(appState, nightModeService.isLatched());
+      const uint32_t flushStart = millis();
+      runtimeStats.draw.record(flushStart - drawStart);
       displayService.flushDisplay();
+      runtimeStats.flush.record(millis() - flushStart);
       nightModeService.markRedrawn();
     }
   }

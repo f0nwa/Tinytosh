@@ -3,7 +3,7 @@
 
 #include <atomic>
 #include <cstdint>
-#include <optional>
+#include "SyncPlan.h"
 
 #include "structs.h"
 
@@ -13,11 +13,9 @@ public:
     void markGlobalSynced();
     bool isDue(ScreenType screen, const Config& config, bool nightModeLatched) const;
     void markFetched(ScreenType screen);
-    void runFullSync(AppState& state);
     void requestImmediateBackgroundSync(bool refreshLocationAndTime = true);
     void maybeStartBackgroundSync(AppState& state, bool nightModeLatched);
     void applyPendingBackgroundResult(AppState& state);
-    void bumpConfigGeneration();
     void setOtaActive(bool active);
     bool isOtaActive() const { return otaActive.load(); }
     bool isSyncRunning() const;
@@ -42,6 +40,7 @@ private:
         bool doAqi = false;
         bool doIss = false;
         bool doFlight = false;
+        bool flightOnly = false;
         bool doStock = false;
         bool doCrypto = false;
         bool doCurrency = false;
@@ -75,19 +74,16 @@ private:
     };
 
     static const int NIGHT_INTERVAL_MULTIPLIER = 10;
-    static const unsigned long RETRY_BACKOFF_MS = 30000;
 
     FetchTrackers trackers;
 
     std::atomic<bool> isBackgroundSyncRunning{false};
     std::atomic<bool> otaActive{false};
     std::atomic<bool> dateSyncPending{true};
-    std::atomic<bool> immediateSyncPending{false};
-    std::atomic<bool> immediateLocationTimeRefresh{false};
     std::atomic<uint32_t> configGeneration{1};
     std::atomic<PendingBgJob*> completedJob{nullptr};
     PendingBgJob* inFlightJob = nullptr;
-    std::optional<unsigned long> lastFailedAttempt;
+    SyncPlan plan;
 
     unsigned long getGlobalIntervalMs(const Config& config, bool nightModeLatched) const;
     bool isFetchDue(unsigned long lastFetch, int customMin, const Config& config, bool nightModeLatched) const;

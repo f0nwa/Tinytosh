@@ -1,7 +1,8 @@
 #include "WeatherService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpFetch.h"
 
 WeatherService::WeatherService() {}
 
@@ -40,8 +41,6 @@ bool WeatherService::weatherValueSelected(const Config& config, const char* key)
 }
 
 bool WeatherService::fetchWeather(const Config& config, WeatherData& data, const String& updateTime) {
-  HTTPClient http;
-
   String current = "temperature_2m,weather_code,is_day";
   bool wantFeels = weatherValueSelected(config, "feels");
   bool wantHumidity = weatherValueSelected(config, "humidity");
@@ -62,22 +61,17 @@ bool WeatherService::fetchWeather(const Config& config, WeatherData& data, const
 
   Serial.println("WeatherService: Fetching weather data from Open-Meteo -> " + url);
 
-  http.setReuse(false);
-  http.begin(url);
-  http.setConnectTimeout(5000);
-  http.setTimeout(5000);
-  int httpCode = http.GET();
+  String payload;
+  int httpCode = HttpFetch::getText(url, payload, 4096);
 
   if (httpCode == HTTP_CODE_OK) {
-    String payload = http.getString();
-    DynamicJsonDocument doc(4096);
+    DynamicJsonDocument doc(2048);
     DeserializationError error = deserializeJson(doc, payload);
 
     if (!error) {
       JsonObject cur = doc["current"];
       if (cur.isNull() || cur["temperature_2m"].isNull() || cur["weather_code"].isNull()) {
         Serial.println("WeatherService: Missing required fields in Open-Meteo JSON.");
-        http.end();
         return false;
       }
       float temp_c = cur["temperature_2m"].as<float>();
@@ -101,17 +95,14 @@ bool WeatherService::fetchWeather(const Config& config, WeatherData& data, const
 
       Serial.printf("WeatherService: Success! Temp: %.1f%s, Code: %d\n", data.temp, config.temp_unit.c_str(), data.weather_code);
 
-      http.end();
       return true;
 
     } else {
       Serial.printf("WeatherService: JSON parsing failed: %s\n", error.c_str());
-      http.end();
       return false;
     }
   } else {
     Serial.printf("WeatherService: Open-Meteo HTTP GET failed, code: %d\n", httpCode);
-    http.end();
     return false;
   }
 }

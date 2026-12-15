@@ -1,23 +1,19 @@
 #include "CryptoService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
+
+#include "HttpFetch.h"
 
 bool CryptoService::fetchPrice(int id, CryptoData &data) {
-    HTTPClient http;
     String url = String(CRYPTO_API_URL) + "?id=" + String(id);
     
     Serial.println("CryptoService: Fetching crypto data from CoinLore -> " + url);
 
-    http.setReuse(false); 
-    http.begin(url);
-    http.setConnectTimeout(5000); 
-    http.setTimeout(5000);
-    int httpCode = http.GET();
+    String payload;
+    int httpCode = HttpFetch::getText(url, payload, 4096);
 
     if (httpCode == 200) {
-        String payload = http.getString();
-        DynamicJsonDocument filter(256);
+        StaticJsonDocument<256> filter;
         filter[0]["name"] = true;
         filter[0]["symbol"] = true;
         filter[0]["price_usd"] = true;
@@ -39,7 +35,6 @@ bool CryptoService::fetchPrice(int id, CryptoData &data) {
                               data.name.c_str(), data.symbol.c_str(), 
                               data.price_usd, data.percent_change_24h);
                               
-                http.end();
                 return true;
             } else {
                 Serial.println("CryptoService: Missing required fields in CoinLore JSON.");
@@ -51,6 +46,5 @@ bool CryptoService::fetchPrice(int id, CryptoData &data) {
         Serial.printf("CryptoService: API failed, HTTP Code: %d\n", httpCode);
     }
     
-    http.end();
     return false;
 }

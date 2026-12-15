@@ -1,9 +1,9 @@
 #include "MoonService.h"
 
-#include <HTTPClient.h>
 #include <time.h>
 
 #include "DaylightRequest.h"
+#include "HttpFetch.h"
 #include "MoonResponse.h"
 
 MoonService::MoonService() {}
@@ -24,24 +24,12 @@ bool MoonService::fetchMoon(const Config& config, MoonData& data) {
 
   Serial.println("MoonService: Fetching moon data from Sunrise-Sunset.org -> " + url);
 
-  HTTPClient http;
-  http.setReuse(false);
-  if (!http.begin(url)) {
-    Serial.println("MoonService: Could not initialize HTTP client.");
-    return false;
-  }
-  http.setConnectTimeout(5000);
-  http.setTimeout(5000);
-
-  const int httpCode = http.GET();
+  String payload;
+  const int httpCode = HttpFetch::getText(url, payload, 4096);
   if (httpCode != HTTP_CODE_OK) {
     Serial.printf("MoonService: HTTP GET failed, code: %d\n", httpCode);
-    http.end();
     return false;
   }
-
-  const String payload = http.getString();
-  http.end();
 
   MoonResponse moon;
   if (!readMoonResponse(payload.c_str(), moon)) {

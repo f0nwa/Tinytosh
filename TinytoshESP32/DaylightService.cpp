@@ -1,10 +1,10 @@
 #include "DaylightService.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
 #include <time.h>
 
 #include "DaylightRequest.h"
+#include "HttpFetch.h"
 #include "TimeService.h"
 
 DaylightService::DaylightService() {}
@@ -16,7 +16,6 @@ bool DaylightService::fetchDaylight(const Config& config, DaylightData& data) {
     return false;
   }
 
-  HTTPClient http;
   std::string urlStd = DaylightRequest::buildDaylightUrl(
       DAYLIGHT_API_BASE,
       config.latitude,
@@ -27,14 +26,10 @@ bool DaylightService::fetchDaylight(const Config& config, DaylightData& data) {
   
   Serial.println("DaylightService: Fetching daylight data from Sunrise-Sunset -> " + url);
   
-  http.setReuse(false);
-  http.begin(url);
-  http.setConnectTimeout(5000); 
-  http.setTimeout(5000);
-  int httpCode = http.GET();
+  String payload;
+  int httpCode = HttpFetch::getText(url, payload, 4096);
 
   if (httpCode == HTTP_CODE_OK) {
-    String payload = http.getString();
     DynamicJsonDocument doc(1024); 
     DeserializationError error = deserializeJson(doc, payload);
 
@@ -57,11 +52,9 @@ bool DaylightService::fetchDaylight(const Config& config, DaylightData& data) {
           data.sunrise_mins, data.sunset_mins, data.noon_mins, data.length_mins
         );
 
-        http.end();
         return true;
       }
     } 
   } 
-  http.end();
   return false;
 }
