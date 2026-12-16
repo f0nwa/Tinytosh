@@ -1,20 +1,20 @@
 # Чейнджлог форка Tinytosh
 
-Срез на **2026-12-15**. Форк [`f0nwa/Tinytosh`](https://github.com/f0nwa/Tinytosh) ведётся с 2026-12-10 от оригинального проекта [`VladimirGitsarev/Tinytosh`](https://github.com/VladimirGitsarev/Tinytosh) (автор — Uladzimir Hitsarau).
+Срез на **2026-12-16**. Форк [`f0nwa/Tinytosh`](https://github.com/f0nwa/Tinytosh) ведётся с 2026-12-10 от оригинального проекта [`VladimirGitsarev/Tinytosh`](https://github.com/VladimirGitsarev/Tinytosh) (автор — Uladzimir Hitsarau).
 
 - **Точка ответвления (`upstream/main`):** [`0541236`](https://github.com/VladimirGitsarev/Tinytosh/commit/0541236e28a88302a4ba1bb4ab0535c27aba4aa7) (тег `v1.2.5`, прошивка `1.1.5`; новых коммитов в оригинале на дату среза нет).
-- **Текущий релиз форка (`origin/main`):** тег [`v1.4.1`](https://github.com/f0nwa/Tinytosh/releases/tag/v1.4.1).
-- **Сравнение в GitHub:** [`0541236...v1.4.1`](https://github.com/f0nwa/Tinytosh/compare/0541236e28a88302a4ba1bb4ab0535c27aba4aa7...v1.4.1)
+- **Текущий релиз форка (`origin/main`):** тег [`v1.4.2`](https://github.com/f0nwa/Tinytosh/releases/tag/v1.4.2).
+- **Сравнение в GitHub:** [`0541236...v1.4.2`](https://github.com/f0nwa/Tinytosh/compare/0541236e28a88302a4ba1bb4ab0535c27aba4aa7...v1.4.2)
 
-## Актуальные версии (`1.4.1`)
+## Актуальные версии (`1.4.2`)
 
 Начиная с `v1.3.0` прошивка ESP32-C3, `TinytoshPC` и манифесты веб-установщика используют единую версию SemVer (с автоматической проверкой совпадения в CI).
 
 | Компонент | Версия | Статус |
 | --- | --- | --- |
-| Прошивка ESP32-C3 (EN и RU) | `1.4.1` (`main`) | Сборки EN/RU (`RAM 17,2%`, `Flash 85,5%`) и 16 C++ хост-тестов проходят; после тега `v1.4.1` на `main` добавлены оптимизация памяти загрузки/импорта конфига (`ConfigImport.h`), независимые повторы с бэкоффом и `age_sec` по всем сервисам (`ServiceRetry.h`) и потоковый разбор маршрутов радара (`AircraftResponse::readRoutes`) |
-| Приложение PC Bridge (`TinytoshPC`) | `1.4.1` | Добавлена защита от повторного запуска нескольких экземпляров (`single_instance.rs`, подтверждено на Windows); собирается в GitHub Actions для Windows, macOS и Linux с прогоном `cargo test --locked` |
-| Веб-установщик и OTA-манифест | `1.4.1` | Публикуется на [`f0nwa.github.io/Tinytosh/`](https://f0nwa.github.io/Tinytosh/) · [`version.json`](https://f0nwa.github.io/Tinytosh/version.json); добавлены карточка «Пиксельный Macintosh» (EN/RU) и автосброс/кнопка сброса залипших Web Serial портов |
+| Прошивка ESP32-C3 (EN и RU) | `1.4.2` | Сборки EN/RU (`RAM 17,2%`, `Flash 85,5%`) и 16 C++ хост-тестов проходят; оптимизация памяти загрузки/импорта конфига (`ConfigImport.h`), независимые повторы с бэкоффом и `age_sec` (`ServiceRetry.h`), потоковый разбор маршрутов радара (`AircraftResponse::readRoutes`) и удержание экрана портала Wi-Fi без реакции на сенсор до подключения |
+| Приложение PC Bridge (`TinytoshPC`) | `1.4.2` | Защита от повторного запуска нескольких экземпляров (`single_instance.rs`, подтверждено на Windows); собирается в GitHub Actions для Windows, macOS и Linux с прогоном `cargo test --locked` |
+| Веб-установщик и OTA-манифест | `1.4.2` | Публикуется на [`f0nwa.github.io/Tinytosh/`](https://f0nwa.github.io/Tinytosh/) · [`version.json`](https://f0nwa.github.io/Tinytosh/version.json); карточка «Пиксельный Macintosh» (EN/RU), автосброс/кнопка сброса залипших Web Serial портов и ссылки на онлайн-симуляторы Wokwi (EN/RU) |
 | Симулятор Wokwi (`TinytoshSimulator`) | EN / RU | Локальная сборка EN/RU с кириллицей и экраном «Пиксельный Macintosh» (`seeed_xiao_esp32c3`, `seeed_xiao_esp32c3_ru`) |
 
 ---
@@ -64,11 +64,12 @@
 - **Устранение зависаний TLS/HTTPS на ESP32-C3:** кооперативная пауза TLS в `BambuWorker` на время `BgUpdateTask` (`pauseTlsForSync` / `resumeTlsAfterSync` без сброса телеметрии принтера), единый потоковый ридер [`TinytoshESP32/HttpFetch.h`](../TinytoshESP32/HttpFetch.h) во всех 10 HTTPS-сервисах (0 вызовов `HTTPClient::getString()`, закрытие TLS до разбора JSON) и компактный запрос `StockService` (`?range=1d&interval=1d`).
 - **Неблокирующая панель, переходы и `/diagnostics`:** `PanelServer` / `PanelTransfer` / `PanelSocket` с бюджетом ответа (2 с простоя / 8 с всего), покадровые переходы `DisplayTransition` (OLED и кнопка не блокируются при отдаче страницы), эндпоинт `/diagnostics` для метрик задержек и памяти, доперевод страницы `192.168.4.1/update` в русском портале Wi-Fi.
 
-### 8. Оптимизация RAM/повторов и надёжность веб-установщика (`main` после `v1.4.1`)
+### 8. Оптимизация RAM/повторов, портал Wi-Fi и веб-установщик (`v1.4.2`)
 - **Память загрузки и импорта конфига (`ConfigImport.h`):** `ConfigManager::loadConfig()` использует временный `Config` вместо целого `AppState` (экономия стека `loopTask`); `POST /config/import` разбирает JSON в zero-copy режиме с `DeserializationOption::Filter` (отбрасывает `status` в обёрнутых `/update`-бэкапах, буфер снижен с `8192` до `5120` Б) и освобождает буферы запроса до записи в NVS.
 - **Независимые повторы и `age_sec` для всех сервисов (`ServiceRetry.h`):** экспоненциальный бэкофф (`30 → 60 → 120 → 240 → 300 с` днём, `×10` в ночном режиме, не длиннее обычного интервала) для каждого сервиса и каждого отдельного элемента акций, криптовалют и валют; поле `age_sec` добавлено в `/status` и `/update` для всех сервисов и отдельных элементов.
 - **Пиковая память радара (`AircraftResponse::readRoutes`):** потоковый разбор маршрутов `/api/0/routeset` по одному объекту (`1024` Б вместо `8192` Б — экономия ~7,5 КБ кучи при открытом TLS), уменьшены буферы одного борта (`640` Б) и метаданных ADSBDB (`512` Б).
-- **Веб-установщик:** добавлена карточка экрана «Пиксельный Macintosh» (EN/RU) и автоматическая очистка/кнопка сброса залипших разрешений Web Serial (`port.forget()`) для устранения `Failed to open serial port` на macOS/Chromium.
+- **Портал настройки Wi-Fi:** OLED удерживает экран подключения к Wi-Fi и игнорирует касания сенсора до входа в сеть (USB и подтверждение OTA остаются активными), а после подключения кратко показывает полученный IP (3 с).
+- **Веб-установщик и симуляторы:** добавлена карточка экрана «Пиксельный Macintosh» (EN/RU), автоматическая очистка/кнопка сброса залипших разрешений Web Serial (`port.forget()`), разделённый `build`/`deploy` в `deploy-site.yml`, редактура русских текстов и живые ссылки на онлайн-симуляторы Wokwi (EN/RU).
 
 ### 9. CI/CD и тестирование
 - **16 C++ хост-тестов** в [`tests/`](../tests/) (геолокация, Moon Info, кириллица OLED, лимиты интервалов, световой день, геометрия радара, OTA-передача и SemVer, `PixelMac`, `DisplayTransition`, `PanelTransfer`, `RuntimeStats`, `SyncPlan`, `BambuSession`, `FlightTiming`, `ConfigImport`, `ServiceRetry`, `AircraftResponse`).
@@ -94,7 +95,7 @@
 | 2026-12-14 | **`1.3.0`** / **`v1.3.0`** | [`6cfb108`](https://github.com/f0nwa/Tinytosh/commit/6cfb108), [`f24e67d`](https://github.com/f0nwa/Tinytosh/commit/f24e67d) | Единый `index.html` + `site-ru.json` (убрано дублирование `index.ru.html`), удалён устаревший `Tinytosh.bin`, ссылки симулятора переведены на `TinytoshSimulator`, унифицирована версия **`1.3.0`** для всех компонентов с CI-проверкой, `WiFi.setSleep(true)` в ночном режиме, SemVer-суффиксы в `OtaVersion.h`, возврат `RU → EN` в `TinytoshPC`. На физической плате подтверждены онлайн-OTA до `1.3.0` и откат |
 | 2026-12-15 | **`1.4.0`** / **`v1.4.0`** | [`df83564`](https://github.com/f0nwa/Tinytosh/commit/df83564) | Экран «Пиксельный Macintosh» (Вариант 3: мимика, фоновые эффекты, ручное подмигивание, 4-секундные реакции на Wi-Fi и печать Bambu, пауза, включён первым перед часами по умолчанию при установке и обновлении; синхронизирован в `TinytoshPC` и симуляторе). Устранены зависания TLS/HTTPS на ESP32-C3: кооперативная пауза `BambuWorker`, единый потоковый `HttpFetch.h` без `HTTPClient::getString()`, компактный `StockService` (`?range=1d&interval=1d`) — 5/5 чистых стартов на плате. Неблокирующий `PanelServer`, покадровые переходы `DisplayTransition`, `/diagnostics`, перевод `/update` в портале Wi-Fi, 14 C++ хост-тестов |
 | 2026-12-15 | **`1.4.1`** / **`v1.4.1`** | [`445cacc`](https://github.com/f0nwa/Tinytosh/commit/445cacc) | Защита от повторного запуска нескольких экземпляров `TinytoshPC` (`single_instance.rs`: эксклюзивная файловая блокировка ОС на пользователя + активация окна уже запущенного экземпляра при запуске без `--minimized`, 5 Rust unit-тестов; подтверждено на Windows) |
-| 2026-12-15 | `main` (после `v1.4.1`) | [`0196f2e`](https://github.com/f0nwa/Tinytosh/commit/0196f2e) + текущий коммит | Карточка «Пиксельный Macintosh» (EN/RU) и автосброс/кнопка сброса залипших Web Serial портов на сайте; оптимизация памяти загрузки и импорта конфига (`ConfigImport.h`, временный `Config` вместо `AppState`); независимые повторы с бэкоффом и `age_sec` по всем сервисам и отдельным элементам акций/крипты/валют (`ServiceRetry.h`); потоковый разбор маршрутов радара (`AircraftResponse::readRoutes`, −7,5 КБ пикового heap); 16 C++ хост-тестов, подтверждено на физической ESP32-C3 |
+| 2026-12-16 | **`1.4.2`** / **`v1.4.2`** | [`0196f2e`](https://github.com/f0nwa/Tinytosh/commit/0196f2e)..[`0615845`](https://github.com/f0nwa/Tinytosh/commit/0615845) | Оптимизация памяти загрузки/импорта конфига (`ConfigImport.h`), независимые повторы с бэкоффом и `age_sec` по всем сервисам (`ServiceRetry.h`), потоковый разбор маршрутов радара (`AircraftResponse::readRoutes`, −7,5 КБ пикового heap), удержание экрана портала Wi-Fi на OLED с игнорированием сенсора до подключения и показом IP после входа в сеть; на сайте — карточка «Пиксельный Macintosh» (EN/RU), сброс залипших Web Serial портов, редактура русских текстов, разделённый деплой GitHub Pages и ссылки на онлайн-симуляторы Wokwi (EN/RU) |
 
 ---
 
