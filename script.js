@@ -174,7 +174,7 @@ function renderReleaseInfo() {
 
     if (releaseFetchFailed) {
         loading.textContent = isRu
-            ? "Не удалось загрузить прямые ссылки. Проверьте релизы на GitHub."
+            ? "Не удалось загрузить ссылки — откройте релизы на GitHub."
             : "Could not fetch direct links. Please verify on GitHub.";
         return;
     }
@@ -341,7 +341,7 @@ document.addEventListener('keydown', (e) => {
                 : 'Saved port cleared — click Connect & Flash again.';
         } else if (lastState === 'none') {
             statusEl.textContent = isRu
-                ? 'Сохранённых портов нет. Закройте другие вкладки / TinytoshPC или переподключите USB.'
+                ? 'Сохранённых портов нет. Закройте другие вкладки и TinytoshPC или переподключите USB.'
                 : 'No saved ports found. Close other tabs / TinytoshPC or reconnect USB.';
         } else {
             statusEl.textContent = isRu
