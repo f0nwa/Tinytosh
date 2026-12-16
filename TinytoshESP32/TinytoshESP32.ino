@@ -132,7 +132,6 @@ unsigned long statusOverlayStartedAt = 0;
 unsigned long statusOverlayDuration = LONG_PRESS_BANNER_MS;
 bool wifiPortalActive = false;
 bool recoveryPortalMode = false;
-bool portalOverlayActive = false;
 bool webServerStarted = false;
 bool wifiEventRegistered = false;
 bool wifiModemSleepEnabled = false;
@@ -194,16 +193,12 @@ PixelMac::Signals buildPixelMacSignals(unsigned long now) {
 // Core Application Logic
 
 void handleScreenNavigation(bool goToPrevious) {
+  if (wifiPortalActive || recoveryPortalMode) {
+    return;
+  }
   unsigned long now = millis();
   statusOverlayActive = false;
   displayService.cancelPixelMacOverlay();
-  if (portalOverlayActive) {
-    portalOverlayActive = false;
-    displayService.jumpToFirstEnabledScreen(appState);
-    lastScreenSwitch = now;
-    nightModeService.recordInteraction();
-    return;
-  }
   int activeAction = TimeService::getActiveNightAction(appState.config);
   bool wasScreenOff = nightModeService.wasScreenOff(activeAction);
 
@@ -242,6 +237,9 @@ void handleDoubleClick() {
 }
 
 void handleLongPress() {
+  if (wifiPortalActive || recoveryPortalMode) {
+    return;
+  }
   displayService.cancelPixelMacOverlay();
   appState.config.screen_auto_cycle = !appState.config.screen_auto_cycle;
   bool ru = DisplayI18n::isRussian(appState.config.display_lang.c_str());
@@ -415,12 +413,10 @@ void setup() {
 
   if (wifiManager.autoConnect(AP_SSID, AP_PASS)) {
     wifiPortalActive = false;
-    portalOverlayActive = false;
     startStaNetworking(true);
   } else {
     wifiPortalActive = true;
-    portalOverlayActive = true;
-    Serial.println("WiFi not connected; showing Tinytosh_Setup portal on OLED while USB/button stay active.");
+    Serial.println("WiFi not connected; keeping Wi-Fi setup portal on OLED while USB stays active.");
     lastScreenSwitch = millis();
   }
 }
@@ -474,8 +470,7 @@ void loop() {
       wifiManager.stopConfigPortal();
       wifiPortalActive = false;
       recoveryPortalMode = false;
-      portalOverlayActive = false;
-      startStaNetworking(false);
+      startStaNetworking(true);
     }
   }
 
@@ -531,7 +526,7 @@ void loop() {
 }
 
 void updateDisplay(bool allowBackground) {
-  if (recoveryPortalMode || portalOverlayActive) {
+  if (wifiPortalActive || recoveryPortalMode) {
     return;
   }
 
