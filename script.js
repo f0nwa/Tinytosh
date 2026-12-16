@@ -425,3 +425,83 @@ document.addEventListener('keydown', (e) => {
     });
     bodyObs.observe(document.body, { childList: true });
 })();
+
+// Tri-state color theme switcher (Light / System / Dark) synced via <meta name="color-scheme">
+(function initThemeSwitcher() {
+    const STORAGE_KEY = 'color-scheme';
+    const meta = document.querySelector('meta[name="color-scheme"]');
+    const group = document.querySelector('.site-theme-switch');
+    const buttons = Array.from(document.querySelectorAll('.site-theme-btn'));
+    if (!meta || !buttons.length) return;
+
+    const systemDarkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function readStoredTheme() {
+        try {
+            const saved = localStorage.getItem(STORAGE_KEY);
+            if (saved === 'light' || saved === 'dark') return saved;
+        } catch (_) {}
+        return 'system';
+    }
+
+    function updateLabels() {
+        const isRu = document.documentElement.lang === 'ru';
+        const sysIsDark = systemDarkQuery.matches;
+        if (group) {
+            group.setAttribute('aria-label', isRu ? 'Выбор темы' : 'Color theme');
+        }
+        const labels = {
+            light: isRu ? 'Светлая тема' : 'Light theme',
+            system: isRu
+                ? `Системная тема (сейчас ${sysIsDark ? 'тёмная' : 'светлая'})`
+                : `System theme (currently ${sysIsDark ? 'dark' : 'light'})`,
+            dark: isRu ? 'Тёмная тема' : 'Dark theme',
+        };
+        buttons.forEach((btn) => {
+            const label = labels[btn.dataset.theme];
+            if (label) {
+                btn.title = label;
+                btn.setAttribute('aria-label', label);
+            }
+        });
+    }
+
+    function applyTheme(mode, persist) {
+        const normalized = mode === 'light' || mode === 'dark' ? mode : 'system';
+        meta.content = normalized === 'system' ? 'light dark' : normalized;
+
+        if (persist) {
+            try {
+                if (normalized === 'system') {
+                    localStorage.removeItem(STORAGE_KEY);
+                } else {
+                    localStorage.setItem(STORAGE_KEY, normalized);
+                }
+            } catch (_) {}
+        }
+
+        buttons.forEach((btn) => {
+            const active = btn.dataset.theme === normalized;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+    }
+
+    buttons.forEach((btn) => {
+        btn.addEventListener('click', () => {
+            applyTheme(btn.dataset.theme, true);
+        });
+    });
+
+    window.addEventListener('storage', (e) => {
+        if (e.key === null || e.key === STORAGE_KEY) {
+            applyTheme(readStoredTheme(), false);
+        }
+    });
+
+    systemDarkQuery.addEventListener('change', updateLabels);
+    window.addEventListener('tinytosh:langchange', updateLabels);
+
+    applyTheme(readStoredTheme(), false);
+    updateLabels();
+})();
