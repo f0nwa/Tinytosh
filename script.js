@@ -362,3 +362,66 @@ document.addEventListener('keydown', (e) => {
 
     window.addEventListener('tinytosh:langchange', renderStatus);
 })();
+
+// Close ESP Web Tools dialog directly after successful flash (skip redundant post-flash menu when Improv is absent)
+(function initEwtFinishClose() {
+    const handledButtons = new WeakSet();
+
+    function isFinishedNoImprov(dialog) {
+        return dialog._state === 'INSTALL'
+            && dialog._installState
+            && dialog._installState.state === 'finished'
+            && dialog._client === null;
+    }
+
+    function patchFinishButton(dialog) {
+        if (!dialog || !dialog.shadowRoot || !isFinishedNoImprov(dialog)) return;
+        const btn = dialog.shadowRoot.querySelector('div[slot="actions"] ew-text-button');
+        if (!btn) return;
+
+        const targetLabel = document.documentElement.lang === 'ru' ? 'Готово' : 'Done';
+        if (btn.textContent.trim() !== targetLabel) {
+            btn.textContent = targetLabel;
+        }
+
+        if (!handledButtons.has(btn)) {
+            handledButtons.add(btn);
+            btn.addEventListener('click', (ev) => {
+                if (!isFinishedNoImprov(dialog)) return;
+                ev.stopImmediatePropagation();
+                ev.preventDefault();
+                if (typeof dialog._closeDialog === 'function') {
+                    dialog._closeDialog();
+                } else {
+                    const inner = dialog.shadowRoot && dialog.shadowRoot.querySelector('ew-dialog');
+                    if (inner && typeof inner.close === 'function') inner.close();
+                }
+            }, { capture: true });
+        }
+    }
+
+    function watchDialog(dialog) {
+        if (!dialog) return;
+        const attach = () => {
+            if (!dialog.shadowRoot) return false;
+            const obs = new MutationObserver(() => patchFinishButton(dialog));
+            obs.observe(dialog.shadowRoot, { childList: true, subtree: true, characterData: true });
+            patchFinishButton(dialog);
+            return true;
+        };
+        if (!attach()) {
+            requestAnimationFrame(attach);
+        }
+    }
+
+    const bodyObs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+            for (const node of m.addedNodes) {
+                if (node.nodeType === 1 && node.tagName && node.tagName.toLowerCase() === 'ewt-install-dialog') {
+                    watchDialog(node);
+                }
+            }
+        }
+    });
+    bodyObs.observe(document.body, { childList: true });
+})();
