@@ -35,7 +35,7 @@
 [👉 **Launch Setup Guide & Web Flasher**](https://f0nwa.github.io/Tinytosh/)  
 *(Click above to view the assembly guide, wiring diagrams, and configure your device)*
 
-**🕹️ Not ready to build one yet?** Try Tinytosh locally with Wokwi first — no wiring, no printing, no assembly required. See [`TinytoshSimulator/README.md`](TinytoshSimulator/README.md) to launch the EN/RU simulator in VS Code.
+**🕹️ Not ready to build one yet?** Try Tinytosh right in your browser with Wokwi — no wiring, no printing, no assembly required: [▶️ **Launch Simulator (EN)**](https://wokwi.com/projects/483533982032159745) · [▶️ **Launch Simulator (RU)**](https://wokwi.com/projects/483534302256849921) (or see [`TinytoshSimulator/README.md`](TinytoshSimulator/README.md) to run it locally in VS Code).
 
 > ⚠️ **The simulator is a preview, not firmware for your device.** Everything it shows is mock data: there's no Wi-Fi, no location detection, no live APIs, no settings panel, and no PC connection. Don't flash the simulator build onto a real Tinytosh — use the [Web Installer](https://f0nwa.github.io/Tinytosh/) or build `TinytoshESP32/` to get the complete firmware.
 

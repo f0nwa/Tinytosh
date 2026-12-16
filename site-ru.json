@@ -1,6 +1,6 @@
 {
   "__title__": "Tinytosh | Руководство и установщик",
-  "href_simulator": "https://github.com/f0nwa/Tinytosh/blob/main/TinytoshSimulator/README.ru.md",
+  "href_simulator": "https://wokwi.com/projects/483534302256849921",
   "h1": "Встречайте <strong>Tinytosh</strong> — открытый настольный <strong>мини-дисплей</strong> в стиле ретро-Macintosh. Работает как самостоятельный умный экран или монитор ПК в реальном времени и берёт данные из <strong>бесплатных публичных API</strong> — без ключей и регистрации.",
   "t2": "Доступные экраны и сервисы",
   "h_pixel_mac": "🖥️ <a href=\"#screen-pixel-mac\"><strong>Пиксельный Macintosh:</strong></a> анимированный персонаж в стиле классического Mac с живой мимикой, фоновыми эффектами (погода, музыка, нагрузка ПК, время суток) и 4-секундными реакциями на события Wi-Fi и принтера Bambu.",
