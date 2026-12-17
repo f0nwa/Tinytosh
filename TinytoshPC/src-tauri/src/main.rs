@@ -35,7 +35,16 @@ const USB_PROBE_INTERVAL_TICKS: i32 = 10;   // While on Wi-Fi, look for a Tinyto
 const USB_PROBE_TIMEOUT_TICKS: i32 = 5;     // How long a USB probe waits for the SYS_UPDATE handshake
 const USB_PROBE_RETRY_SEC: u64 = 30;        // Don't re-probe a port that didn't answer for this long
 const USB_RECONNECT_COOLDOWN_SEC: u64 = 60; // Ask a silent Tinytosh to re-connect its USB at most once a minute per port
-const ESPRESSIF_USB_VID: u16 = 0x303A;  // Skip auto-connecting to a device paired to another PC for this long (ESP releases pairing after 10s of silence)
+const ESPRESSIF_USB_VID: u16 = 0x303A;
+
+// Tray Icon Badge
+const TRAY_ID: &str = "main";
+const TRAY_BADGE_DIAMETER: f32 = 0.46;
+const TRAY_BADGE_GAP: f32 = 0.06;
+const TRAY_BADGE_RING: f32 = 0.11;
+const TRAY_GREEN: [u8; 3] = [52, 199, 89];
+const TRAY_AMBER: [u8; 3] = [255, 159, 10];
+const TRAY_GRAY: [u8; 3] = [142, 142, 147];
 
 // Global Delays & Timeouts
 const FETCH_CONFIG_TIMEOUT_SEC: u64 = 5;    
@@ -88,6 +97,7 @@ struct AppState {
     media_info: Mutex<MediaStats>,
     device_logs: Mutex<Vec<String>>,
     log_reading_enabled: Mutex<bool>,
+    tray_lang_ru: AtomicBool,
 }
 
 fn drain_serial_lines(buf: &mut Vec<u8>) -> Vec<String> {
@@ -919,9 +929,102 @@ struct TrayMenuItems {
     quit: MenuItem<tauri::Wry>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum TrayStatus { Usb, Wifi, Connecting, Disconnected }
+
+const TRAY_STATUSES: [TrayStatus; 4] = [
+    TrayStatus::Usb,
+    TrayStatus::Wifi,
+    TrayStatus::Connecting,
+    TrayStatus::Disconnected,
+];
+
+fn render_tray_icon(base: &tauri::image::Image<'_>, status: TrayStatus) -> tauri::image::Image<'static> {
+    let (width, height) = (base.width(), base.height());
+    let mut rgba = base.rgba().to_vec();
+
+    let size = width.min(height) as f32;
+    let radius = size * TRAY_BADGE_DIAMETER / 2.0;
+    let ring = (size * TRAY_BADGE_RING).max(1.5);
+    let cut_radius = radius + size * TRAY_BADGE_GAP;
+    let (cx, cy) = (width as f32 - radius, height as f32 - radius);
+
+    let (color, hollow, half_filled) = match status {
+        TrayStatus::Usb => (TRAY_GREEN, false, false),
+        TrayStatus::Wifi => (TRAY_GREEN, true, false),
+        TrayStatus::Connecting => (TRAY_AMBER, true, true),
+        TrayStatus::Disconnected => (TRAY_GRAY, true, false),
+    };
+
+    for y in 0..height {
+        for x in 0..width {
+            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+            let dist = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt();
+            let i = ((y * width + x) * 4) as usize;
+
+            let keep = (dist - cut_radius).clamp(0.0, 1.0);
+            rgba[i + 3] = (rgba[i + 3] as f32 * keep) as u8;
+
+            let inside = (radius - dist + 0.5).clamp(0.0, 1.0);
+            let mut coverage = if hollow { inside * (dist - (radius - ring) + 0.5).clamp(0.0, 1.0) } else { inside };
+            if half_filled { coverage = coverage.max(inside * (cx - px + 0.5).clamp(0.0, 1.0)); }
+            if coverage <= 0.0 { continue; }
+
+            let base_alpha = rgba[i + 3] as f32 / 255.0;
+            let out_alpha = coverage + base_alpha * (1.0 - coverage);
+            for c in 0..3 {
+                let blended = color[c] as f32 * coverage + rgba[i + c] as f32 * base_alpha * (1.0 - coverage);
+                rgba[i + c] = (blended / out_alpha) as u8;
+            }
+            rgba[i + 3] = (out_alpha * 255.0) as u8;
+        }
+    }
+
+    tauri::image::Image::new_owned(rgba, width, height)
+}
+
+fn tray_tooltip(status: TrayStatus, connection: &str, is_ru: bool) -> String {
+    if is_ru {
+        match status {
+            TrayStatus::Usb => format!("Tinytosh: подключено по USB ({})", connection),
+            TrayStatus::Wifi => format!("Tinytosh: подключено по Wi-Fi ({})", connection),
+            TrayStatus::Connecting if connection.is_empty() => "Tinytosh: подключение…".to_string(),
+            TrayStatus::Connecting => format!("Tinytosh: подключение ({})…", connection),
+            TrayStatus::Disconnected => "Tinytosh: нет подключения".to_string(),
+        }
+    } else {
+        match status {
+            TrayStatus::Usb => format!("Tinytosh: Connected via USB ({})", connection),
+            TrayStatus::Wifi => format!("Tinytosh: Connected via Wi-Fi ({})", connection),
+            TrayStatus::Connecting if connection.is_empty() => "Tinytosh: Connecting...".to_string(),
+            TrayStatus::Connecting => format!("Tinytosh: Connecting ({})...", connection),
+            TrayStatus::Disconnected => "Tinytosh: Not connected".to_string(),
+        }
+    }
+}
+
+fn update_tray(
+    app_handle: &tauri::AppHandle,
+    icons: &[tauri::image::Image<'static>],
+    status: TrayStatus,
+    connection: &str,
+    is_ru: bool,
+    last: &mut Option<(TrayStatus, String)>,
+) {
+    let tooltip = tray_tooltip(status, connection, is_ru);
+    if last.as_ref() == Some(&(status, tooltip.clone())) { return; }
+    if let Some(tray) = app_handle.tray_by_id(TRAY_ID) {
+        let index = TRAY_STATUSES.iter().position(|s| *s == status).unwrap_or(0);
+        let _ = tray.set_icon(Some(icons[index].clone()));
+        let _ = tray.set_tooltip(Some(tooltip.as_str()));
+    }
+    *last = Some((status, tooltip));
+}
+
 #[tauri::command]
-fn set_tray_language(lang: String, tray_items: tauri::State<TrayMenuItems>) {
+fn set_tray_language(lang: String, tray_items: tauri::State<TrayMenuItems>, state: tauri::State<AppState>) {
     let is_ru = lang == "ru";
+    state.tray_lang_ru.store(is_ru, Ordering::SeqCst);
     let _ = tray_items.show.set_text(if is_ru { "Показать" } else { "Show" });
     let _ = tray_items.quit.set_text(if is_ru { "Выход" } else { "Quit" });
 }
@@ -955,6 +1058,7 @@ fn main() {
         media_info: Mutex::new(MediaStats::default()),
         device_logs: Mutex::new(Vec::new()),
         log_reading_enabled: Mutex::new(false),
+        tray_lang_ru: AtomicBool::new(false),
     };
 
     let my_pc_id = match get_mac_address() {
@@ -1001,9 +1105,14 @@ fn main() {
                 show: show_i,
                 quit: quit_i,
             });
-            let icon = app.default_window_icon().unwrap().clone();
-            
-            let _tray = TrayIconBuilder::new().icon(icon).menu(&menu)
+            let base_icon = app.default_window_icon().unwrap().clone();
+            let tray_icons: Vec<tauri::image::Image<'static>> = TRAY_STATUSES.iter().map(|s| render_tray_icon(&base_icon, *s)).collect();
+            let disconnected_index = TRAY_STATUSES.iter().position(|s| *s == TrayStatus::Disconnected).unwrap();
+
+            let _tray = TrayIconBuilder::with_id(TRAY_ID)
+                .icon(tray_icons[disconnected_index].clone())
+                .tooltip(tray_tooltip(TrayStatus::Disconnected, "", false))
+                .menu(&menu)
                 .on_menu_event(|app: &tauri::AppHandle, event| {
                     match event.id().as_ref() {
                         "quit" => app.exit(0),
@@ -1250,6 +1359,7 @@ fn main() {
                 let mut usb_probe_failed: HashMap<String, Instant> = HashMap::new();
                 let mut usb_reconnect_requested: HashMap<String, Instant> = HashMap::new();
                 let mut wifi_chosen_manually = false;
+                let mut last_tray: Option<(TrayStatus, String)> = None;
 
                 loop {
                     sys.refresh_cpu_usage(); 
@@ -1305,6 +1415,8 @@ fn main() {
                         }
                         *state.status_msg.lock().unwrap() = "⏸️ Disconnected".to_string();
                         phase = AppPhase::Idle;
+                        let is_ru = state.tray_lang_ru.load(Ordering::SeqCst);
+                        update_tray(&app_handle, &tray_icons, TrayStatus::Disconnected, "", is_ru, &mut last_tray);
                         thread::sleep(Duration::from_millis(LOOP_INTERVAL_MS));
                         continue;
                     }
@@ -1684,6 +1796,23 @@ fn main() {
                             }
                         }
                     }
+                    let (tray_status, tray_connection) = match &phase {
+                        AppPhase::ConnectedUsb => {
+                            let port = state.active_port_name.lock().unwrap().replace("Serial: ", "");
+                            (TrayStatus::Usb, port)
+                        }
+                        AppPhase::ConnectedWifi => {
+                            let ip = state.target_wifi_ip.lock().unwrap().clone();
+                            (TrayStatus::Wifi, ip)
+                        }
+                        AppPhase::TestUsb(port) => (TrayStatus::Connecting, port.clone()),
+                        AppPhase::TestWifi(ip) => (TrayStatus::Connecting, ip.clone()),
+                        AppPhase::InitScan => (TrayStatus::Connecting, String::new()),
+                        AppPhase::Idle => (TrayStatus::Disconnected, String::new()),
+                    };
+                    let is_ru = state.tray_lang_ru.load(Ordering::SeqCst);
+                    update_tray(&app_handle, &tray_icons, tray_status, &tray_connection, is_ru, &mut last_tray);
+
                     thread::sleep(Duration::from_millis(LOOP_INTERVAL_MS));
                 }
             });

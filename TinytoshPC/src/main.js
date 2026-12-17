@@ -476,6 +476,8 @@ function resetDeviceToolsUI(hideWrapper = true) {
 }
 
 function handleDisconnectUI() {
+    syncStatus = {};
+    renderSync();
     isConfigLoaded = false;
     formDirty = false;
     formDeviceId = "";
@@ -853,6 +855,62 @@ function updateLiveHeader() {
     }
 }
 
+const SYNC_TOGGLES = {
+    location: 'autoDetect', 1: 'showCalendar', 2: 'showWeather', 3: 'showAQI',
+    4: 'showDaylight', 5: 'showMoon', 6: 'showIss', 7: 'showFlight',
+    8: 'showPopulation', 9: 'showStock', 10: 'showCrypto', 11: 'showCurrency'
+};
+let syncStatus = {};
+let syncReceivedAt = 0;
+
+function fmtSyncAgo(s, ru) {
+    if (s < 60) return ru ? `${s} с назад` : `${s} s ago`;
+    if (s < 3600) return ru ? `${Math.floor(s / 60)} мин назад` : `${Math.floor(s / 60)} min ago`;
+    return ru ? `${Math.floor(s / 3600)} ч назад` : `${Math.floor(s / 3600)} h ago`;
+}
+
+function fmtSyncCountdown(s) {
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function fmtSyncError(code, ru) {
+    if (typeof code === 'number' && code > 0) return `HTTP ${code}`;
+    if (typeof code === 'number' && code < 0) return ru ? 'Ошибка сети' : 'Network error';
+    return ru ? 'Ошибка API' : 'API error';
+}
+
+function renderSync() {
+    const ru = getSavedUiLanguage() === 'ru';
+    const elapsed = Math.floor((Date.now() - syncReceivedAt) / 1000);
+    Object.keys(SYNC_TOGGLES).forEach((key) => {
+        const badge = document.getElementById('sync-badge-' + key);
+        if (!badge) return;
+        const toggle = document.getElementById(SYNC_TOGGLES[key]);
+        const s = syncStatus[key];
+        const visible = !!(isConnected && s && toggle && toggle.checked);
+        let text = '';
+        if (visible && s.state === 'ok') {
+            text = (ru ? 'ОК · ' : 'OK · ') + fmtSyncAgo((s.ago || 0) + elapsed, ru);
+        } else if (visible && (s.state === 'error' || s.state === 'retrying')) {
+            text = fmtSyncError(s.code, ru);
+            if (s.limit) text += ` · ${s.failures}/${s.limit}`;
+            else if (s.failures > 1) text += ` · ×${s.failures}`;
+            if (s.retry_in !== undefined) {
+                const left = s.retry_in - elapsed;
+                text += left > 0
+                    ? `${ru ? ' · повтор ' : ' · retry in '}${fmtSyncCountdown(left)}`
+                    : (ru ? ' · повтор…' : ' · retrying…');
+            }
+        } else if (visible) {
+            text = ru ? 'Ожидание синхронизации' : 'Waiting for sync';
+        }
+        badge.className = 'sync-badge ' + (visible ? s.state : 'hidden');
+        badge.innerHTML = "<span class='sync-dot'></span>";
+        badge.appendChild(document.createTextNode(text));
+    });
+}
+setInterval(renderSync, 1000);
+
 async function fetchDeviceData(statusOnly = false) {
     const expectedConn = connectedTo;
     if (!isConnected || otaBusy) return;
@@ -861,6 +919,11 @@ async function fetchDeviceData(statusOnly = false) {
         const jsonStr = await invoke("fetch_device_data", { statusOnly: effectiveStatusOnly });
         if (!isConnected || connectedTo !== expectedConn) return;
         const d = JSON.parse(jsonStr);
+        if (d.sync) {
+            syncStatus = d.sync;
+            syncReceivedAt = Date.now();
+            renderSync();
+        }
 
         const set = (id, val, html=false) => { const el = document.getElementById(id); if(el && val !== undefined) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };
         const setVal = (name, val) => {

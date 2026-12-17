@@ -15,6 +15,7 @@
 !/i18n.js
 !/site-ru.json
 !/script.js
+!/api-monitor.js
 !/style.css
 !/.github/workflows/*.yml
 !/.github/workflows/*.yaml

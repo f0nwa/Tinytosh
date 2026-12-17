@@ -285,7 +285,54 @@ formDirty = false;
 document.querySelector('form').addEventListener('input', () => formDirty = true);
 document.querySelector('form').addEventListener('change', () => formDirty = true);
 let otaBusy = false;
+const SYNC_TOGGLES = { location:'autoDetect', 1:'showCalendar', 2:'showWeather', 3:'showAQI', 4:'showDaylight', 5:'showMoon', 6:'showIss', 7:'showFlight', 8:'showPopulation', 9:'showStock', 10:'showCrypto', 11:'showCurrency' };
+let syncStatus = {}, syncReceivedAt = 0;
+function isRuLang() { return (window.currentUiLang || (window.TINYTOSH_BOOT && window.TINYTOSH_BOOT.uiLang) || document.documentElement.lang) === 'ru'; }
+function fmtSyncAgo(s) {
+  const ru = isRuLang();
+  if (s < 60) return ru ? (s + ' с назад') : (s + ' s ago');
+  if (s < 3600) return ru ? (Math.floor(s / 60) + ' мин назад') : (Math.floor(s / 60) + ' min ago');
+  return ru ? (Math.floor(s / 3600) + ' ч назад') : (Math.floor(s / 3600) + ' h ago');
+}
+function fmtSyncCountdown(s) { return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+function fmtSyncError(code) {
+  const ru = isRuLang();
+  if (typeof code === 'number' && code > 0) return 'HTTP ' + code;
+  if (typeof code === 'number' && code < 0) return ru ? 'Ошибка сети' : 'Network error';
+  return ru ? 'Ошибка API' : 'API error';
+}
+function renderSync() {
+  const ru = isRuLang();
+  const elapsed = Math.floor((Date.now() - syncReceivedAt) / 1000);
+  Object.keys(SYNC_TOGGLES).forEach(key => {
+    const badge = document.getElementById('sync-badge-' + key);
+    if (!badge) return;
+    const toggle = document.getElementById(SYNC_TOGGLES[key]);
+    const s = syncStatus[key];
+    const visible = !!(s && toggle && toggle.checked);
+    let text = '';
+    if (visible && s.state === 'ok') {
+      text = (ru ? 'ОК · ' : 'OK · ') + fmtSyncAgo((s.ago || 0) + elapsed);
+    } else if (visible && (s.state === 'error' || s.state === 'retrying')) {
+      text = fmtSyncError(s.code);
+      if (s.limit) text += ' · ' + s.failures + '/' + s.limit;
+      else if (s.failures > 1) text += ' · ×' + s.failures;
+      if (s.retry_in !== undefined) {
+        const left = s.retry_in - elapsed;
+        text += left > 0 ? ((ru ? ' · повтор ' : ' · retry in ') + fmtSyncCountdown(left)) : (ru ? ' · повтор…' : ' · retrying…');
+      }
+    } else if (visible) {
+      text = ru ? 'Ожидание синхронизации' : 'Waiting for sync';
+    }
+    badge.className = 'sync-badge ' + (visible ? s.state : 'hidden');
+    badge.innerHTML = "<span class='sync-dot'></span>";
+    badge.appendChild(document.createTextNode(text));
+  });
+}
+setInterval(renderSync, 1000);
+
 function updateData(includeConfig = false) { if (otaBusy) return; const needCfg = Boolean(includeConfig || !initialListsHydrated); fetch(needCfg ? '/update' : '/update?mode=status').then(r => r.json()).then(d => {
+  if (d.sync) { syncStatus = d.sync; syncReceivedAt = Date.now(); renderSync(); }
   const escHtml = (v) => String(v === undefined || v === null ? '' : v).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
   const set = (id, val, html=false) => { const el = document.getElementById(id); if(el) { if(html) el.innerHTML = val; else el.innerText = val; return true; } return false; };
   const hide = (id, state) => { const el = document.getElementById(id); if(el) el.classList.toggle('hidden', state); };
@@ -520,7 +567,7 @@ function updateData(includeConfig = false) { if (otaBusy) return; const needCfg 
   } else { hide('flight-no-data', false); hide('flight-grid', true); }
   if (st.pc && st.pc.status !== undefined) set('pc-link-status', window.t ? window.t(st.pc.status) : st.pc.status);
 }).catch(e => console.log('Sync error:', e)); }
-document.querySelectorAll('.lang-btn').forEach(btn => btn.addEventListener('click', () => { const lang = btn.dataset.lang; if (window.applyUiLanguage) window.applyUiLanguage(lang); fetch('/lang', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ui_lang: lang }) }).then(() => updateData(true)).catch(()=>{}); }));
+document.querySelectorAll('.lang-btn').forEach(btn => btn.addEventListener('click', () => { const lang = btn.dataset.lang; window.currentUiLang = lang; if (window.applyUiLanguage) window.applyUiLanguage(lang); renderSync(); fetch('/lang', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ ui_lang: lang }) }).then(() => updateData(true)).catch(()=>{}); }));
 const uiLangSel = document.getElementById('ui_lang'); if (uiLangSel) uiLangSel.addEventListener('change', () => { if (window.applyUiLanguage) window.applyUiLanguage(uiLangSel.value); });
 let otaGithubUrl = '';
 const otaCheckBtn = document.getElementById('ota-check-btn');

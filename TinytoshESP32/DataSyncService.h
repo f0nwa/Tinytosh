@@ -58,6 +58,19 @@ private:
         bool updatedCrypto[MAX_MULTI_ENTRIES] = {};
         bool updatedCurrency[MAX_MULTI_ENTRIES] = {};
 
+        int16_t errLocation = 0;
+        int16_t errDaylight = 0;
+        int16_t errMoon = 0;
+        int16_t errPopulation = 0;
+        int16_t errCalendar = 0;
+        int16_t errWeather = 0;
+        int16_t errAqi = 0;
+        int16_t errIss = 0;
+        int16_t errFlight = 0;
+        int16_t errStock[MAX_MULTI_ENTRIES] = {};
+        int16_t errCrypto[MAX_MULTI_ENTRIES] = {};
+        int16_t errCurrency[MAX_MULTI_ENTRIES] = {};
+
         DaylightData daylight;
         MoonData moon;
         PopulationData population;
@@ -73,6 +86,7 @@ private:
 
     static const int NIGHT_INTERVAL_MULTIPLIER = ServiceRetry::NIGHT_MULTIPLIER;
 
+    ServiceRetry::Slot locationSlot;
     ServiceRetry::Slot weatherSlot;
     ServiceRetry::Slot aqiSlot;
     ServiceRetry::Slot issSlot;
@@ -95,6 +109,7 @@ private:
 
     uint32_t getEffectiveIntervalMs(int customMin, const Config& config, bool nightModeLatched) const;
     void resetAllSlots();
+    void updateSyncSnapshot(AppState& state, bool nightModeLatched) const;
 
     static void backgroundSyncTaskTrampoline(void* parameter);
     void runBackgroundSyncBody();

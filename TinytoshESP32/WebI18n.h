@@ -248,7 +248,7 @@ static const char WEB_I18N_SCRIPT[] PROGMEM = R"rawliteral(
     "🔍 Check GitHub Updates": "🔍 Проверить обновления на GitHub",
     "⬇️ Install Update via Wi-Fi": "⬇️ Обновить по Wi-Fi",
     "Manual Update (.bin file):": "Ручное обновление (файл .bin):",
-    "Upload app-en.bin or app-ru.bin (not factory .bin) to update over Wi-Fi.": "Загрузите app-en.bin или app-ru.bin (не factory .bin) для обновления по Wi-Fi.",
+    "Upload app-en.bin or app-ru.bin (not Tinytosh.bin / Tinytosh-ru.bin for USB) to update over Wi-Fi.": "Загрузите app-ru.bin или app-en.bin (не Tinytosh-ru.bin / Tinytosh.bin для USB) для обновления по Wi-Fi.",
     "⬆️ Upload & Flash Firmware": "⬆️ Загрузить и прошить",
     "↩️ Rollback to Previous Firmware": "↩️ Откатиться на предыдущую прошивку",
     "Switch back to the previous firmware slot and reboot?": "Переключиться на предыдущий слот прошивки и перезагрузить устройство?",

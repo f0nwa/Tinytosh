@@ -14,6 +14,7 @@
 #include "CurrencyService.h"
 #include "DaylightService.h"
 #include "FlightService.h"
+#include "HttpFetch.h"
 #include "IntervalLimits.h"
 #include "IssService.h"
 #include "MoonService.h"
@@ -48,6 +49,7 @@ uint32_t DataSyncService::getEffectiveIntervalMs(int customMin, const Config& co
 }
 
 void DataSyncService::resetAllSlots() {
+    locationSlot.reset();
     weatherSlot.reset();
     aqiSlot.reset();
     issSlot.reset();
@@ -61,6 +63,82 @@ void DataSyncService::resetAllSlots() {
         cryptoSlots[i].reset();
         currencySlots[i].reset();
     }
+}
+
+namespace {
+SyncStatusEntry snapshotSlot(const ServiceRetry::Slot& slot, uint32_t normalIntervalMs,
+                             bool nightModeLatched, bool keepsLastData = true) {
+    SyncStatusEntry entry;
+    entry.state = static_cast<uint8_t>(slot.badgeState(keepsLastData));
+    entry.failures = slot.consecutiveFailures;
+    entry.last_http_code = slot.lastHttpCode;
+    entry.last_success_ms = slot.lastSuccessMs;
+    entry.next_retry_ms = slot.nextRetryMs(normalIntervalMs, nightModeLatched);
+    return entry;
+}
+
+SyncStatusEntry snapshotMultiSlots(const ServiceRetry::Slot* slots, int count,
+                                   uint32_t normalIntervalMs, bool nightModeLatched) {
+    SyncStatusEntry entry;
+    if (count <= 0) return entry;
+    bool anyAttempted = false;
+    bool anyFailing = false;
+    uint8_t worstState = 0;
+    uint8_t maxFailures = 0;
+    int16_t errCode = 0;
+    uint32_t latestSuccess = 0;
+    uint32_t earliestRetry = 0;
+
+    for (int i = 0; i < count; i++) {
+        const auto& s = slots[i];
+        if (!s.attempted) continue;
+        anyAttempted = true;
+        if (s.lastSuccessMs > latestSuccess) latestSuccess = s.lastSuccessMs;
+        if (s.consecutiveFailures > 0) {
+            anyFailing = true;
+            const uint8_t st = static_cast<uint8_t>(s.badgeState(true));
+            if (st > worstState) worstState = st;
+            if (s.consecutiveFailures >= maxFailures) {
+                maxFailures = s.consecutiveFailures;
+                if (s.lastHttpCode != 0) errCode = s.lastHttpCode;
+            }
+            const uint32_t nextMs = s.nextRetryMs(normalIntervalMs, nightModeLatched);
+            if (earliestRetry == 0 || nextMs < earliestRetry) earliestRetry = nextMs;
+        }
+    }
+    if (!anyAttempted) return entry;
+    if (!anyFailing) {
+        entry.state = static_cast<uint8_t>(ServiceRetry::BadgeState::Ok);
+        entry.last_success_ms = latestSuccess;
+        entry.last_http_code = 200;
+        return entry;
+    }
+    entry.state = worstState;
+    entry.failures = maxFailures;
+    entry.last_http_code = errCode;
+    entry.last_success_ms = latestSuccess;
+    entry.next_retry_ms = earliestRetry;
+    return entry;
+}
+}  // namespace
+
+void DataSyncService::updateSyncSnapshot(AppState& state, bool nightModeLatched) const {
+    const uint32_t globalMs = getEffectiveIntervalMs(-1, state.config, nightModeLatched);
+    state.sync.location = snapshotSlot(locationSlot, globalMs, nightModeLatched, false);
+    state.sync.screens[SCREEN_CALENDAR] = snapshotSlot(calendarSlot, globalMs, nightModeLatched, true);
+    state.sync.screens[SCREEN_WEATHER] = snapshotSlot(weatherSlot, getEffectiveIntervalMs(state.config.custom_weather_int_min, state.config, nightModeLatched), nightModeLatched, true);
+    state.sync.screens[SCREEN_AIR_QUALITY] = snapshotSlot(aqiSlot, getEffectiveIntervalMs(state.config.custom_aqi_int_min, state.config, nightModeLatched), nightModeLatched, true);
+    state.sync.screens[SCREEN_DAYLIGHT] = snapshotSlot(daylightSlot, globalMs, nightModeLatched, true);
+    state.sync.screens[SCREEN_MOON] = snapshotSlot(moonSlot, globalMs, nightModeLatched, true);
+    state.sync.screens[SCREEN_ISS] = snapshotSlot(issSlot, getEffectiveIntervalMs(state.config.custom_iss_int_min, state.config, nightModeLatched), nightModeLatched, true);
+    state.sync.screens[SCREEN_FLIGHT] = snapshotSlot(flightSlot, getEffectiveIntervalMs(state.config.custom_flight_int_min, state.config, nightModeLatched), nightModeLatched, true);
+    state.sync.screens[SCREEN_POPULATION] = snapshotSlot(populationSlot, globalMs, nightModeLatched, true);
+    state.sync.screens[SCREEN_STOCK] = snapshotMultiSlots(stockSlots, min(state.config.stock_count, MAX_MULTI_ENTRIES),
+        getEffectiveIntervalMs(state.config.custom_stock_int_min, state.config, nightModeLatched), nightModeLatched);
+    state.sync.screens[SCREEN_CRYPTO] = snapshotMultiSlots(cryptoSlots, min(state.config.crypto_count, MAX_MULTI_ENTRIES),
+        getEffectiveIntervalMs(state.config.custom_crypto_int_min, state.config, nightModeLatched), nightModeLatched);
+    state.sync.screens[SCREEN_CURRENCY] = snapshotMultiSlots(currencySlots, min(state.config.currency_count, MAX_MULTI_ENTRIES),
+        getEffectiveIntervalMs(state.config.custom_currency_int_min, state.config, nightModeLatched), nightModeLatched);
 }
 
 bool DataSyncService::isDue(ScreenType screen, const Config& config, bool nightModeLatched) const {
@@ -182,6 +260,13 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             configManager.saveConfig(state.config);
         }
     }
+    if (job->refreshLocationAndTime && state.config.auto_detect) {
+        if (job->locationUpdated) {
+            locationSlot.markSuccess(now);
+        } else {
+            locationSlot.markFailure(now, job->errLocation);
+        }
+    }
 
     if (job->doDaylight) {
         if (job->updatedDaylight) {
@@ -189,7 +274,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.daylight.last_success_ms = now;
             daylightSlot.markSuccess(now);
         } else {
-            daylightSlot.markFailure(now);
+            daylightSlot.markFailure(now, job->errDaylight);
         }
     }
     if (job->doMoon) {
@@ -198,7 +283,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.moon.last_success_ms = now;
             moonSlot.markSuccess(now);
         } else {
-            moonSlot.markFailure(now);
+            moonSlot.markFailure(now, job->errMoon);
         }
     }
     if (job->doPopulation) {
@@ -207,7 +292,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.population.last_success_ms = now;
             populationSlot.markSuccess(now);
         } else {
-            populationSlot.markFailure(now);
+            populationSlot.markFailure(now, job->errPopulation);
         }
     }
     if (job->doCalendar) {
@@ -216,7 +301,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.calendar.last_success_ms = now;
             calendarSlot.markSuccess(now);
         } else {
-            calendarSlot.markFailure(now);
+            calendarSlot.markFailure(now, job->errCalendar);
         }
     }
     if (job->doWeather) {
@@ -225,7 +310,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.weather.last_success_ms = now;
             weatherSlot.markSuccess(now);
         } else {
-            weatherSlot.markFailure(now);
+            weatherSlot.markFailure(now, job->errWeather);
         }
     }
     if (job->doAqi) {
@@ -234,7 +319,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.aqi.last_success_ms = now;
             aqiSlot.markSuccess(now);
         } else {
-            aqiSlot.markFailure(now);
+            aqiSlot.markFailure(now, job->errAqi);
         }
     }
     if (job->doIss) {
@@ -242,7 +327,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.iss = job->iss;
             issSlot.markSuccess(now);
         } else {
-            issSlot.markFailure(now);
+            issSlot.markFailure(now, job->errIss);
         }
     }
     if (job->doFlight) {
@@ -251,7 +336,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.flight.last_success_ms = now;
             flightSlot.markSuccess(now);
         } else {
-            flightSlot.markFailure(now);
+            flightSlot.markFailure(now, job->errFlight);
         }
     }
 
@@ -263,7 +348,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.stocks[i].last_success_ms = now;
             stockSlots[i].markSuccess(now);
         } else {
-            stockSlots[i].markFailure(now);
+            stockSlots[i].markFailure(now, job->errStock[i]);
         }
     }
 
@@ -275,7 +360,7 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.cryptos[i].last_success_ms = now;
             cryptoSlots[i].markSuccess(now);
         } else {
-            cryptoSlots[i].markFailure(now);
+            cryptoSlots[i].markFailure(now, job->errCrypto[i]);
         }
     }
 
@@ -287,10 +372,11 @@ void DataSyncService::applyPendingBackgroundResult(AppState& state) {
             state.currencies[i].last_success_ms = now;
             currencySlots[i].markSuccess(now);
         } else {
-            currencySlots[i].markFailure(now);
+            currencySlots[i].markFailure(now, job->errCurrency[i]);
         }
     }
 
+    updateSyncSnapshot(state, job->nightModeLatched);
     delete job;
 }
 
@@ -455,8 +541,11 @@ void DataSyncService::runBackgroundSyncBody() {
     if (job->refreshLocationAndTime) {
         if (config.auto_detect) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+            HttpFetch::clearLastCode();
             if (timeService.fetchLocationData(config)) {
                 job->locationUpdated = true;
+            } else {
+                job->errLocation = HttpFetch::lastCode();
             }
         }
         timeService.syncNTP(config.timezone);
@@ -476,45 +565,65 @@ void DataSyncService::runBackgroundSyncBody() {
         }
         if (job->doDaylight && config.show_daylight && job->prevDaylightYday != current_yday) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+            HttpFetch::clearLastCode();
             if (daylightService.fetchDaylight(config, job->daylight)) job->updatedDaylight = true;
+            else job->errDaylight = HttpFetch::lastCode();
         }
         if (job->doMoon && config.show_moon && job->prevMoonYday != current_yday) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+            HttpFetch::clearLastCode();
             if (moonService.fetchMoon(config, job->moon)) job->updatedMoon = true;
+            else job->errMoon = HttpFetch::lastCode();
         }
         if (job->doPopulation && config.show_population && job->prevPopYday != current_yday) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+            HttpFetch::clearLastCode();
             if (populationService.fetchPopulation(config, job->population)) job->updatedPopulation = true;
+            else job->errPopulation = HttpFetch::lastCode();
         }
         if (job->doCalendar && config.show_calendar && config.calendar_show_holidays && job->prevCalYear != current_year) {
             BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+            HttpFetch::clearLastCode();
             calendarService.fetchHolidays(config.country_code, job->calendar);
             if (job->calendar.last_fetch_year == current_year) job->updatedCalendar = true;
+            else job->errCalendar = HttpFetch::lastCode();
         }
     }
 
     if (job->doWeather) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (weatherService.fetchWeather(config, job->weather, TimeService::getCurrentTime(config.time_format))) {
             job->updatedWeather = true;
+        } else {
+            job->errWeather = HttpFetch::lastCode();
         }
     }
     if (job->doAqi) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (airQualityService.fetchAirQuality(config, job->aqi)) {
             job->updatedAqi = true;
+        } else {
+            job->errAqi = HttpFetch::lastCode();
         }
     }
     if (job->doIss) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (issService.fetchIss(config, job->iss)) {
             job->updatedIss = true;
+        } else {
+            job->errIss = HttpFetch::lastCode();
         }
     }
     if (job->doFlight) {
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (flightService.fetchFlights(config, job->flight)) {
             job->updatedFlight = true;
+        } else {
+            job->errFlight = HttpFetch::lastCode();
         }
     }
 
@@ -522,8 +631,11 @@ void DataSyncService::runBackgroundSyncBody() {
     for (int i = 0; i < stockCount; i++) {
         if (!job->doStockItem[i]) continue;
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (stockService.fetchStock(config.stock_symbols[i], job->stocks[i])) {
             job->updatedStock[i] = true;
+        } else {
+            job->errStock[i] = HttpFetch::lastCode();
         }
     }
 
@@ -531,8 +643,11 @@ void DataSyncService::runBackgroundSyncBody() {
     for (int i = 0; i < cryptoCount; i++) {
         if (!job->doCryptoItem[i]) continue;
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (cryptoService.fetchPrice(config.crypto_ids[i], job->cryptos[i])) {
             job->updatedCrypto[i] = true;
+        } else {
+            job->errCrypto[i] = HttpFetch::lastCode();
         }
     }
 
@@ -540,8 +655,11 @@ void DataSyncService::runBackgroundSyncBody() {
     for (int i = 0; i < currencyCount; i++) {
         if (!job->doCurrencyItem[i]) continue;
         BackgroundNetwork::Lock lock(BackgroundNetwork::connection);
+        HttpFetch::clearLastCode();
         if (currencyService.fetchRate(config.currency_bases[i], config.currency_targets[i], job->currencies[i])) {
             job->updatedCurrency[i] = true;
+        } else {
+            job->errCurrency[i] = HttpFetch::lastCode();
         }
     }
 

@@ -8,11 +8,20 @@ namespace ServiceRetry {
 static constexpr uint32_t NIGHT_MULTIPLIER = 10UL;
 static constexpr uint32_t BASE_RETRY_MS = 30000UL;      // 30 s
 static constexpr uint32_t MAX_DAY_RETRY_MS = 300000UL;  // 5 min
+static constexpr uint8_t MAX_ERROR_FAILURES = 3;
+
+enum class BadgeState : uint8_t {
+    Pending = 0,
+    Ok = 1,
+    Retrying = 2,
+    Error = 3
+};
 
 struct Slot {
     uint32_t lastSuccessMs = 0;
     uint32_t lastAttemptMs = 0;
     uint8_t consecutiveFailures = 0;
+    int16_t lastHttpCode = 0;
     bool attempted = false;
     bool succeeded = false;
 
@@ -20,6 +29,7 @@ struct Slot {
         lastSuccessMs = 0;
         lastAttemptMs = 0;
         consecutiveFailures = 0;
+        lastHttpCode = 0;
         attempted = false;
         succeeded = false;
     }
@@ -28,16 +38,32 @@ struct Slot {
         lastSuccessMs = nowMs;
         lastAttemptMs = nowMs;
         consecutiveFailures = 0;
+        lastHttpCode = 200;
         attempted = true;
         succeeded = true;
     }
 
-    void markFailure(uint32_t nowMs) {
+    void markFailure(uint32_t nowMs, int16_t httpCode = 0) {
         lastAttemptMs = nowMs;
+        lastHttpCode = httpCode;
         attempted = true;
         if (consecutiveFailures < 8) {
             consecutiveFailures++;
         }
+    }
+
+    BadgeState badgeState(bool keepsLastData = true) const {
+        if (!attempted) return BadgeState::Pending;
+        if (consecutiveFailures == 0) return BadgeState::Ok;
+        if (keepsLastData && succeeded && consecutiveFailures < MAX_ERROR_FAILURES) {
+            return BadgeState::Retrying;
+        }
+        return BadgeState::Error;
+    }
+
+    uint32_t nextRetryMs(uint32_t normalIntervalMs, bool nightModeLatched) const {
+        if (consecutiveFailures == 0) return 0;
+        return lastAttemptMs + retryDelayMs(normalIntervalMs, nightModeLatched);
     }
 
     uint32_t retryDelayMs(uint32_t normalIntervalMs, bool nightModeLatched) const {

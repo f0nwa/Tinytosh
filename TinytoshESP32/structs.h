@@ -9,7 +9,7 @@
 #endif
 
 #ifndef TINYTOSH_FW_VERSION
-#define TINYTOSH_FW_VERSION "1.4.2"
+#define TINYTOSH_FW_VERSION "1.4.3"
 #endif
 
 const int MAX_MULTI_ENTRIES = 5;
@@ -625,6 +625,19 @@ inline constexpr CurrencyOption allCurrencies[] = {
   {"zwl", "Zimbabwean Dollar"}
 };
 
+struct SyncStatusEntry {
+  uint8_t state = 0;         // 0=pending, 1=ok, 2=retrying, 3=error
+  uint8_t failures = 0;
+  int16_t last_http_code = 0;
+  uint32_t last_success_ms = 0;
+  uint32_t next_retry_ms = 0;
+};
+
+struct SyncStatusSnapshot {
+  SyncStatusEntry location;
+  SyncStatusEntry screens[NUM_SCREENS];
+};
+
 struct AppState {
   Config config;
   CalendarData calendar;
@@ -641,5 +654,6 @@ struct AppState {
   PcMedia media;
   BambuData bambu;
   FlightData flight;
+  SyncStatusSnapshot sync;
 };
 #endif

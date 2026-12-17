@@ -50,7 +50,7 @@ public:
     }
     // Ограничиваем запуск дополнительных запросов. Уже полученный список
     // можно показать, даже если сеть слишком медленная для маршрута.
-    bool allowExtra(uint32_t now) const { return elapsed(now) < 12000; }
+    bool allowExtra(uint32_t now) const { return elapsed(now) < 18000; }
 
 private:
     std::atomic<Phase> current{Idle};

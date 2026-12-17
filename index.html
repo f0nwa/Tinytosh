@@ -88,6 +88,23 @@
                         ▶️ Try the Simulator
                     </a>
                 </div>
+
+                <details class="dark-mode api-monitor">
+                    <summary><span><span data-i18n="t_api_title">📡 Live API Status</span> <span class="api-monitor-summary" id="api-monitor-summary" data-i18n="t_api_checking">Checking…</span></span></summary>
+                    <div class="assembly-container">
+                        <p class="small-desc api-monitor-intro" data-i18n-html="h_api_intro">Tinytosh relies on free public APIs. They can change, add rate limits, or shut down without notice. This list checks every API right from your browser. <strong>Full request</strong> makes a real request and validates the response; <strong>Reachability</strong> checks that the server responds when CORS is restricted.</p>
+                        <div class="api-monitor-actions">
+                            <span class="small-desc" data-i18n="t_api_recheck_note">Rechecks every 5 minutes while this tab is open.</span>
+                            <button type="button" class="btn btn-small" id="api-check-all" data-i18n="t_api_check_all">Check all</button>
+                        </div>
+                        <div class="table-container">
+                            <table class="api-monitor-table">
+                                <thead><tr><th data-i18n="t_api_col_screen">Screen</th><th data-i18n="t_api_col_api">API</th><th data-i18n="t_api_col_status">Status</th><th></th></tr></thead>
+                                <tbody id="api-monitor-rows"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </details>
             </header>
 
             <section>
@@ -394,8 +411,14 @@
                         </div>
                     </details>
                     <div class="info-box" style="margin-top: 18px;" data-i18n-html="h97_recovery">
-                        <strong>🛠️ Need to change Wi-Fi later or recover firmware?</strong><br>
-                        Plug in Tinytosh, wait until the <strong>hello</strong> splash screen appears (do not touch a TTP223 sensor before powering on — it calibrates on startup), then press and hold the sensor/button. When <strong>"Recovery Mode / Hold 2s then release"</strong> appears, keep holding for ~2 seconds and release within 4 seconds. Tinytosh will start the <code>Tinytosh</code> Wi-Fi network (password: <code>Tinytosh</code>) at <code>http://192.168.4.1</code>, where you can configure a new Wi-Fi network or upload a <code>.bin</code> firmware file.
+                        <strong>🛠️ Need to change Wi-Fi later or recover firmware from a phone?</strong>
+                        <ol style="margin: 8px 0 0; padding-left: 20px;">
+                            <li><strong>Download the OTA file in advance</strong> (while online): <a href="https://f0nwa.github.io/Tinytosh/app-en.bin" download><code>app-en.bin</code></a> (English) or <a href="https://f0nwa.github.io/Tinytosh/app-ru.bin" download><code>app-ru.bin</code></a> (Russian). <em>Do not use <code>Tinytosh.bin</code> / <code>Tinytosh-ru.bin</code> — those are for USB flashing only.</em></li>
+                            <li><strong>Enter Recovery Mode:</strong> plug in Tinytosh, wait until the <strong>hello</strong> splash screen appears (do not touch a TTP223 sensor before powering on — it calibrates on startup), then press and hold the sensor/button. When <strong>"Recovery Mode / Hold 2s then release"</strong> appears, keep holding for ~2 seconds and release within 4 seconds.</li>
+                            <li><strong>Connect to AP:</strong> join the <code>Tinytosh</code> Wi-Fi network (password: <code>Tinytosh</code>).</li>
+                            <li><strong>Open in a regular browser:</strong> go to <code>http://192.168.4.1</code> in Safari / Chrome (not inside the pop-up captive portal, where file selection often fails).</li>
+                            <li><strong>Update or reconfigure Wi-Fi:</strong> tap <strong>Update</strong>, pick the downloaded <code>app-en.bin</code> / <code>app-ru.bin</code>, and wait for reboot.</li>
+                        </ol>
                     </div>
                 </div>
             </section>
@@ -537,7 +560,7 @@
                             <li data-i18n-html="h121"><strong>Single Tap:</strong> Instantly skips to the next active screen in your rotation. If the display was turned off by Night Mode, this temporarily wakes it up.</li>
                             <li data-i18n-html="h122"><strong>Double Tap:</strong> Jumps back to the previous active screen, so you can navigate your rotation in either direction.</li>
                             <li data-i18n-html="h123"><strong>Long Press (Hold):</strong> Locks or unlocks the current screen. Disables the auto-cycle rotation so you can keep a specific screen visible as long as you want.</li>
-                            <li data-i18n-html="h123_recovery"><strong>Boot Recovery Mode (Hold after <code>hello</code>):</strong> Power on Tinytosh, wait until the <strong>hello</strong> splash appears (don't touch a TTP223 sensor before power-on, as it calibrates at boot), then touch and hold. When <strong>"Recovery Mode / Hold 2s then release"</strong> shows up, keep holding for ~2 seconds and release within 4 seconds to open the offline <code>Tinytosh</code> AP (password: <code>Tinytosh</code>, <code>http://192.168.4.1</code>) for Wi-Fi setup or <code>.bin</code> firmware upload.</li>
+                            <li data-i18n-html="h123_recovery"><strong>Boot Recovery Mode (Hold after <code>hello</code>):</strong> Power on Tinytosh, wait until the <strong>hello</strong> splash appears (don't touch a TTP223 sensor before power-on, as it calibrates at boot), then touch and hold. When <strong>"Recovery Mode / Hold 2s then release"</strong> shows up, keep holding for ~2 seconds and release within 4 seconds to open the offline <code>Tinytosh</code> AP (password: <code>Tinytosh</code>, <code>http://192.168.4.1</code>) for Wi-Fi setup or OTA upload (<code>app-en.bin</code> / <code>app-ru.bin</code>, not <code>Tinytosh*.bin</code> for USB).</li>
                         </ul>
                     </div>
 
@@ -1310,6 +1333,7 @@
         </div>
 
         <script src="script.js"></script>
+        <script src="api-monitor.js?v=2"></script>
 
     </body>
 </html>

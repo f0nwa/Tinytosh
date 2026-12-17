@@ -230,3 +230,37 @@ legend { font-family: var(--font-tech); color: var(--primary-main); font-weight:
   background: var(--primary-main) !important;
   color: var(--text-on-primary) !important;
 }
+
+.sync-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 15px;
+}
+
+.sync-badge {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-tech);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.sync-badge.error,
+.sync-badge.retrying {
+  color: var(--text-main);
+}
+
+.sync-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-faint);
+}
+
+.sync-badge.ok .sync-dot { background: #3fb950; }
+.sync-badge.error .sync-dot { background: #f85149; }
+.sync-badge.retrying .sync-dot { background: #d29922; }

@@ -6,11 +6,21 @@
 
 namespace HttpFetch {
 
+inline int16_t& lastCodeRef() {
+    static int16_t code = 0;
+    return code;
+}
+
+inline void clearLastCode() { lastCodeRef() = 0; }
+inline void setLastCode(int code) { lastCodeRef() = static_cast<int16_t>(code); }
+inline int16_t lastCode() { return lastCodeRef(); }
+
 // Выполняет HTTP/HTTPS GET с ограниченными таймаутами, без HTTPClient::getString()
 // и освобождает TLS-соединение сразу после чтения тела (до разбора JSON).
 inline int getText(const String& url, String& outPayload, size_t maxBytes = 16384,
                    uint16_t timeoutMs = 5000, uint8_t handshakeTimeoutSec = 5) {
     outPayload = "";
+    clearLastCode();
     const bool isHttps = url.startsWith("https://");
     HTTPClient http;
     http.setReuse(false);
@@ -25,13 +35,17 @@ inline int getText(const String& url, String& outPayload, size_t maxBytes = 1638
     } else {
         began = http.begin(url);
     }
-    if (!began) return -1;
+    if (!began) {
+        setLastCode(-1);
+        return -1;
+    }
 
     http.setAcceptEncoding("identity");
     http.setConnectTimeout(timeoutMs);
     http.setTimeout(timeoutMs);
 
     const int httpCode = http.GET();
+    setLastCode(httpCode);
     if (httpCode == HTTP_CODE_OK) {
         NetworkClient* stream = http.getStreamPtr();
         const int expectedSize = http.getSize();

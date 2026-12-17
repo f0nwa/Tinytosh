@@ -36,7 +36,7 @@ int main() {
     timing.enter(FlightTiming::Routes, 0x10);
     assert(timing.listMs==32 && !strcmp(timing.phase(),"routes"));
     timing.enter(FlightTiming::Details, 1016);
-    assert(timing.routeMs==1000 && !timing.allowExtra(15000));
+    assert(timing.routeMs==1000 && timing.allowExtra(15000) && !timing.allowExtra(18000));
     timing.end(2020,true);
     assert(timing.detailMs==1004 && timing.lastMs==2036 && timing.ok && !timing.elapsed(2050));
     timing.begin(5000);

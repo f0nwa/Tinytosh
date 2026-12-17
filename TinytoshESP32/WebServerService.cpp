@@ -475,7 +475,7 @@ void WebServerService::handleRoot() {
 
   add("<hr>");
 
-  add("<label class='checkbox-label mt-0'><input type='checkbox' id='autoDetect' name='auto_detect' value='1' " + String(config.auto_detect ? "checked" : "") + "> Detect Location Automatically (IP)</label>");
+  add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='autoDetect' name='auto_detect' value='1' " + String(config.auto_detect ? "checked" : "") + "> Detect Location Automatically (IP)</label><span class='sync-badge hidden' id='sync-badge-location'></span></div>");
   add("<p class='help-text mt-0'>Uses your IP address to determine city, coordinates, and timezone.</p>");
 
   add("<fieldset id='manualFields' class='collapsible'>");
@@ -599,7 +599,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_CALENDAR: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showCalendar' name='show_calendar' value='1' " + String(config.show_calendar ? "checked" : "") + "> Calendar Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showCalendar' name='show_calendar' value='1' " + String(config.show_calendar ? "checked" : "") + "> Calendar Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='calendarContent' class='collapsible'>");
               
               String holText = (state->calendar.count > 0) ? String(state->calendar.count) : "No holiday data";
@@ -621,7 +621,7 @@ void WebServerService::handleRoot() {
           
           case SCREEN_WEATHER: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showWeather' name='show_weather' value='1' " + String(config.show_weather ? "checked" : "") + "> Weather Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showWeather' name='show_weather' value='1' " + String(config.show_weather ? "checked" : "") + "> Weather Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='weatherContent' class='collapsible'>");
               
               if (!weatherValid) {
@@ -682,7 +682,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_AIR_QUALITY: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showAQI' name='show_aqi' value='1' " + String(config.show_aqi ? "checked" : "") + "> Air Quality Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showAQI' name='show_aqi' value='1' " + String(config.show_aqi ? "checked" : "") + "> Air Quality Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='aqiContent' class='collapsible'>");
 
               if (!aqiValid) {
@@ -747,7 +747,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_DAYLIGHT: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showDaylight' name='show_daylight' value='1' " + String(config.show_daylight ? "checked" : "") + "> Daylight Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showDaylight' name='show_daylight' value='1' " + String(config.show_daylight ? "checked" : "") + "> Daylight Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='daylightContent' class='collapsible'>");
 
               if (!daylightValid) {
@@ -770,7 +770,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_MOON: {
             add("<div class='panel' id='panel-" + String(screenId) + "'>");
-            add("<label class='checkbox-label mt-0'><input type='checkbox' id='showMoon' name='show_moon' value='1' " + String(config.show_moon ? "checked" : "") + "> Moon Screen</label>");
+            add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showMoon' name='show_moon' value='1' " + String(config.show_moon ? "checked" : "") + "> Moon Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
             add("<div id='moonContent' class='collapsible'>");
             if (!moonValid) {
               add("<div id='moon-no-data' class='no-data-tile'>  Moon data will be available after sync</div><div id='moon-grid' class='hidden'>");
@@ -792,7 +792,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_ISS: {
             add("<div class='panel' id='panel-" + String(screenId) + "'>");
-            add("<label class='checkbox-label mt-0'><input type='checkbox' id='showIss' name='show_iss' value='1' " + String(config.show_iss ? "checked" : "") + "> ISS Tracker Screen</label>");
+            add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showIss' name='show_iss' value='1' " + String(config.show_iss ? "checked" : "") + "> ISS Tracker Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
             add("<div id='issContent' class='collapsible'>");
             if (!issValid) {
               add("<div id='iss-no-data' class='no-data-tile'>🛰️ ISS data will be available after sync</div><div id='iss-grid' class='hidden'>");
@@ -830,7 +830,7 @@ void WebServerService::handleRoot() {
               const bool flightValid = flight.hasAircraft(closestMode);
 
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showFlight' name='show_flight' value='1' " + String(config.show_flight ? "checked" : "") + "> Flight Radar Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showFlight' name='show_flight' value='1' " + String(config.show_flight ? "checked" : "") + "> Flight Radar Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='flightContent' class='collapsible'>");
 
               if (!flightValid) {
@@ -893,7 +893,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_POPULATION: {
             add("<div class='panel' id='panel-" + String(screenId) + "'>");
-            add("<label class='checkbox-label mt-0'><input type='checkbox' id='showPopulation' name='show_population' value='1' " + String(config.show_population ? "checked" : "") + "> Population Screen</label>");
+            add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showPopulation' name='show_population' value='1' " + String(config.show_population ? "checked" : "") + "> Population Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
             add("<div id='popContent' class='collapsible'>");
             
             if (!popValid) {
@@ -920,7 +920,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_STOCK: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showStock' name='show_stock' value='1' " + String(config.show_stock ? "checked" : "") + "> Stock Tracking Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showStock' name='show_stock' value='1' " + String(config.show_stock ? "checked" : "") + "> Stock Tracking Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='stockContent' class='collapsible'>");
               
               add("<div id='stock-no-data' class='no-data-tile'>📈 Stock data will be available after sync</div><div id='stock-grid' class='hidden'>");
@@ -943,7 +943,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_CRYPTO: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showCrypto' name='show_crypto' value='1' " + String(config.show_crypto ? "checked" : "") + "> Crypto Tracking Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showCrypto' name='show_crypto' value='1' " + String(config.show_crypto ? "checked" : "") + "> Crypto Tracking Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='cryptoContent' class='collapsible'>");
               
               add("<div id='crypto-no-data' class='no-data-tile'>💰 Crypto data will be available after sync</div><div id='crypto-grid' class='hidden'>");
@@ -966,7 +966,7 @@ void WebServerService::handleRoot() {
 
           case SCREEN_CURRENCY: {
               add("<div class='panel' id='panel-" + String(screenId) + "'>");
-              add("<label class='checkbox-label mt-0'><input type='checkbox' id='showCurrency' name='show_currency' value='1' " + String(config.show_currency ? "checked" : "") + "> Currency Exchange Screen</label>");
+              add("<div class='sync-header'><label class='checkbox-label mt-0'><input type='checkbox' id='showCurrency' name='show_currency' value='1' " + String(config.show_currency ? "checked" : "") + "> Currency Exchange Screen</label><span class='sync-badge hidden' id='sync-badge-" + String(screenId) + "'></span></div>");
               add("<div id='currencyContent' class='collapsible'>");
               
               add("<div id='currency-no-data' class='no-data-tile'>💱 Currency data will be available after sync</div><div id='currency-grid' class='hidden'>");
@@ -1097,7 +1097,7 @@ void WebServerService::handleRoot() {
   add("<div id='ota-status' class='help-text' style='margin-top:10px;'></div>");
   add("<hr>");
   add("<label class='mt-0'>Manual Update (.bin file):</label>");
-  add("<p class='help-text mt-0'>Upload app-en.bin or app-ru.bin (not factory .bin) to update over Wi-Fi.</p>");
+  add("<p class='help-text mt-0'>Upload app-en.bin or app-ru.bin (not Tinytosh.bin / Tinytosh-ru.bin for USB) to update over Wi-Fi.</p>");
   add("<input type='file' id='ota-file' accept='.bin' data-max-size='" + String(otaPartitionCapacity()) + "'>");
   add("<button type='button' id='ota-upload-btn'>⬆️ Upload & Flash Firmware</button>");
   add("<div id='ota-progress-wrap' class='hidden' style='margin-top:10px;background:var(--surface-active);border:1px solid var(--border-subtle);border-radius:6px;overflow:hidden;height:14px;'><div id='ota-progress-bar' style='height:100%;width:0%;background:var(--primary-main);transition:width 0.15s;'></div></div>");

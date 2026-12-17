@@ -4346,7 +4346,7 @@ dependencies = [
 
 [[package]]
 name = "tinytosh-pc"
-version = "1.4.2"
+version = "1.4.3"
 dependencies = [
  "any_ascii",
  "futures",

@@ -673,23 +673,9 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
         int ySeparator = 14;
         display.drawFastHLine(0, ySeparator, display.width(), SSD1306_WHITE);
 
-        // 2. Main Temperature and Icon
+        // 2. Weather Icon and Description
         int yMiddleStart = 18;
         int middleHeight = 35;
-
-        display.setTextSize(3);
-
-        String tempValueStr = valid ? (config.round_temps ? String((int)round(data.temp)) : String(data.temp, 1)) : "--";
-
-        display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
-        int yTemp = yMiddleStart + ((middleHeight - h) / 2);
-        int xStartTemp = 5;
-
-        display.setCursor(xStartTemp, yTemp);
-        display.print(tempValueStr);
-
-        int xDegree = xStartTemp + w + 2;
-        display.drawBitmap(xDegree, yTemp, degree_icon, 12, 12, SSD1306_WHITE);
 
         int iconSize = 24;
         int rightMargin = 5;
@@ -701,12 +687,41 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
         const unsigned char* iconBitmap = valid ? getWeatherBitmap(data.weather_code, data.is_day) : icon_cloud;
         display.drawBitmap(xIcon, yIcon, iconBitmap, iconSize, iconSize, SSD1306_WHITE);
 
-        // 3. Weather Description
         String desc = valid ? DisplayI18n::weatherDescription(data.weather_code, ru) : DisplayI18n::text(DisplayI18n::TextKey::NoData, ru);
         int descW = measureUtf8Width(desc, false);
         int xDesc = xRightEdge - descW;
         int yDesc = yIcon + iconSize + 1;
         drawUtf8TopLeft(xDesc, yDesc, desc, false);
+
+        // 3. Main Temperature, shrunk to size 2 when it would reach the icon or the description
+        String tempValueStr = valid ? (config.round_temps ? String((int)round(data.temp)) : String(data.temp, 1)) : "--";
+        int xStartTemp = 5;
+        int degreeGap = 2;
+        int fitGap = 3;
+
+        int tempSize = 3;
+        display.setFont();
+        display.setTextSize(tempSize);
+        display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
+        int digitsRight = xStartTemp + (int)w - tempSize - 1;
+        int degreeRight = xStartTemp + (int)w + degreeGap + 12 - 1;
+        int yTempBottom = yMiddleStart + (middleHeight - (int)h) / 2 + (int)h - 1;
+        bool hitsIcon = degreeRight >= xIcon - fitGap;
+        bool hitsDesc = yTempBottom >= yDesc && digitsRight >= xDesc - fitGap;
+        if (hitsIcon || hitsDesc) {
+            tempSize = 2;
+            display.setTextSize(tempSize);
+            display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
+        }
+
+        int yTemp = yMiddleStart + ((middleHeight - (int)h) / 2);
+        display.setCursor(xStartTemp, yTemp);
+        display.print(tempValueStr);
+        display.setTextSize(1);
+
+        int xDegree = xStartTemp + (int)w + degreeGap;
+        if (tempSize == 3) display.drawBitmap(xDegree, yTemp, degree_icon, 12, 12, SSD1306_WHITE);
+        else display.drawBitmap(xDegree, yTemp, degree_icon_medium, 8, 8, SSD1306_WHITE);
 
         // 4. Footer Stats
         int yFooter = 56;
@@ -716,28 +731,37 @@ void drawWeatherScreen(const Config& config, const WeatherData& data, const Stri
         // 1. Main Temperature and Icon
         int numberX = 3;
         int topY = 3;
+        int iconSize = 24;
 
         display.setTextSize(3);
         String tempValueStr = valid ? (config.round_temps ? String((int)round(data.temp)) : String(data.temp, 1)) : "--";
         display.getTextBounds(tempValueStr.c_str(), 0, 0, &x1, &y1, &w, &h);
-        display.setCursor(numberX, topY);
+        int numberW = (int)w;
+        int numberH = (int)h;
+
+        String desc = valid ? DisplayI18n::weatherDescription(data.weather_code, ru) : DisplayI18n::text(DisplayI18n::TextKey::NoData, ru);
+        if (!ru) desc.toUpperCase();
+        int descW = measureUtf8Width(desc, true);
+
+        int columnW = max(numberW, max(iconSize, descW));
+        int numberLeft = numberX + (columnW - numberW) / 2;
+
+        display.setFont();
+        display.setTextSize(3);
+        display.setCursor(numberLeft, topY);
         display.print(tempValueStr);
+        display.setTextSize(1);
 
         int degreeSize = 12;
-        display.drawBitmap(numberX + (int)w + 2, topY, degree_icon, degreeSize, degreeSize, SSD1306_WHITE);
+        display.drawBitmap(numberLeft + numberW + 2, topY, degree_icon, degreeSize, degreeSize, SSD1306_WHITE);
 
-        int numberW = (int)w;
-        int iconSize = 24;
-        int iconY = topY + h + 5;
-        int iconX = numberX + (numberW - iconSize) / 2;
+        int iconY = topY + numberH + 5;
+        int iconX = numberX + (columnW - iconSize) / 2;
         const unsigned char* iconBitmap = valid ? getWeatherBitmap(data.weather_code, data.is_day) : icon_cloud;
         display.drawBitmap(iconX, iconY, iconBitmap, iconSize, iconSize, SSD1306_WHITE);
 
         // 2. Weather Description
-        String desc = valid ? DisplayI18n::weatherDescription(data.weather_code, ru) : DisplayI18n::text(DisplayI18n::TextKey::NoData, ru);
-        if (!ru) desc.toUpperCase();
-        int descW = measureUtf8Width(desc, true);
-        drawUtf8TopLeft(numberX + (numberW - descW) / 2, iconY + iconSize + 2, desc, true);
+        drawUtf8TopLeft(numberX + (columnW - descW) / 2, iconY + iconSize + 2, desc, true);
         display.setFont();
 
         // 3. Selected values

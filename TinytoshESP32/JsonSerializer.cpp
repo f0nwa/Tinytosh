@@ -389,10 +389,65 @@ void JsonSerializer::populateStatusDoc(const AppState& state, JsonObject status)
     }
 }
 
+namespace {
+void populateSyncEntry(const SyncStatusEntry& src, uint32_t nowMs, bool hasLimit, JsonObject entry) {
+    if (src.state == 0) {
+        entry["state"] = "pending";
+        return;
+    }
+    if (src.state == 1) {
+        entry["state"] = "ok";
+        entry["ago"] = ServiceRetry::ageSec(nowMs, src.last_success_ms);
+        return;
+    }
+    entry["state"] = (src.state == 2) ? "retrying" : "error";
+    entry["failures"] = src.failures;
+    if (hasLimit && src.state == 2) {
+        entry["limit"] = ServiceRetry::MAX_ERROR_FAILURES;
+    }
+    if (src.last_http_code != 0) {
+        entry["code"] = src.last_http_code;
+    }
+    if (src.next_retry_ms != 0) {
+        const int32_t diff = static_cast<int32_t>(src.next_retry_ms - nowMs);
+        entry["retry_in"] = (diff > 0) ? static_cast<uint32_t>(diff / 1000) : 0U;
+    }
+}
+
+void populateSyncDoc(const AppState& state, JsonObject sync) {
+    const uint32_t nowMs = millis();
+    if (state.config.auto_detect) {
+        populateSyncEntry(state.sync.location, nowMs, false, sync.createNestedObject("location"));
+    }
+    const struct {
+        ScreenType screen;
+        bool enabled;
+    } apiScreens[] = {
+        { SCREEN_CALENDAR, state.config.show_calendar && state.config.calendar_show_holidays },
+        { SCREEN_WEATHER, state.config.show_weather },
+        { SCREEN_AIR_QUALITY, state.config.show_aqi },
+        { SCREEN_DAYLIGHT, state.config.show_daylight },
+        { SCREEN_MOON, state.config.show_moon },
+        { SCREEN_ISS, state.config.show_iss },
+        { SCREEN_FLIGHT, state.config.show_flight },
+        { SCREEN_POPULATION, state.config.show_population },
+        { SCREEN_STOCK, state.config.show_stock },
+        { SCREEN_CRYPTO, state.config.show_crypto },
+        { SCREEN_CURRENCY, state.config.show_currency },
+    };
+    for (const auto& item : apiScreens) {
+        if (!item.enabled) continue;
+        populateSyncEntry(state.sync.screens[item.screen], nowMs, true, sync.createNestedObject(String(item.screen)));
+    }
+}
+}  // namespace
+
 String JsonSerializer::buildStatusJson(const AppState& state) {
-    DynamicJsonDocument doc(4096);
+    DynamicJsonDocument doc(5120);
     JsonObject status = doc.createNestedObject("status");
     populateStatusDoc(state, status);
+    JsonObject sync = doc.createNestedObject("sync");
+    populateSyncDoc(state, sync);
     String output;
     const size_t size = measureJson(doc);
     if (doc.overflowed() || !output.reserve(size) || serializeJson(doc, output) != size) return "";
@@ -400,7 +455,7 @@ String JsonSerializer::buildStatusJson(const AppState& state) {
 }
 
 String JsonSerializer::buildAppStateJson(const AppState& state) {
-    DynamicJsonDocument doc(7168);
+    DynamicJsonDocument doc(8192);
 
     // 1. Config, grouped identically to buildConfigJson's output
     JsonObject configObj = doc.createNestedObject("config");
@@ -409,6 +464,10 @@ String JsonSerializer::buildAppStateJson(const AppState& state) {
     // 2. Live status, grouped by the same domains as config
     JsonObject status = doc.createNestedObject("status");
     populateStatusDoc(state, status);
+
+    // 3. Per-screen API sync status badges
+    JsonObject sync = doc.createNestedObject("sync");
+    populateSyncDoc(state, sync);
 
     String output;
     const size_t size = measureJson(doc);

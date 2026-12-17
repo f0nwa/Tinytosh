@@ -7,16 +7,20 @@
 
 #include "RadarGeometry.h"
 #include "AircraftResponse.h"
+#include "HttpFetch.h"
 
 namespace {
 // У HTTPClient::begin(url) собственный TLS-клиент с отдельным тайм-аутом
-// handshake. Сохраняем применявшийся здесь режим без CA и задаём все три срока.
-bool beginFlightRequest(HTTPClient& http, WiFiClientSecure& client, const String& url) {
+// handshake. Для api.adsb.lol (istio-envoy) требуется HTTP/1.1 — HTTP/1.0
+// отклоняется с 426 Upgrade Required; при этом adsb.lol отдаёт Content-Length.
+// Для adsb.fi (Cloudflare) оставляем HTTP/1.0, чтобы избежать chunked-потока.
+bool beginFlightRequest(HTTPClient& http, WiFiClientSecure& client, const String& url, bool useHttp10 = true) {
     client.setInsecure();
     client.setHandshakeTimeout(5); // секунды
     http.setReuse(false);
-    http.useHTTP10(true);
+    http.useHTTP10(useHttp10);
     if (!http.begin(client, url)) return false;
+    http.setAcceptEncoding("identity");
     http.setConnectTimeout(5000);
     http.setTimeout(5000);
     return true;
@@ -100,77 +104,99 @@ bool FlightService::fetchNearbyAircraft(const Config& config, FlightAircraft* ou
     float cosLat = cos(radians(config.latitude));
     if (fabs(cosLat) < 0.01) cosLat = 0.01;
 
-    String url = String(ADSBLOL_BASE_URL) + "/lat/" + String(config.latitude, 4) +
-                 "/lon/" + String(config.longitude, 4) + "/dist/" + String(config.flight_radius_nm);
+    const char* providers[] = { ADSBLOL_BASE_URL, ADSBFI_BASE_URL };
+    const char* providerNames[] = { "ADSB.lol", "adsb.fi" };
+    const bool providerHttp10[] = { false, true };
+    bool anyOk = false;
 
-    Serial.println("FlightService: Fetching nearby aircraft from ADSB.lol (radius " + String(config.flight_radius_nm) + "nm) -> " + url);
+    for (int p = 0; p < 2; p++) {
+        outCount = 0;
+        outTotalCount = 0;
 
-    WiFiClientSecure client;
-    HTTPClient http;
-    if (!beginFlightRequest(http, client, url)) return false;
-    http.setUserAgent(USER_AGENT);
-    int httpCode = http.GET();
+        String url = String(providers[p]) + "/lat/" + String(config.latitude, 4) +
+                     "/lon/" + String(config.longitude, 4) + "/dist/" + String(config.flight_radius_nm);
 
-    if (httpCode != HTTP_CODE_OK) {
-        Serial.printf("FlightService: ADSB.lol request failed, code: %d\n", httpCode);
-        http.end();
-        return false;
-    }
+        Serial.println("FlightService: Fetching nearby aircraft from " + String(providerNames[p]) +
+                       " (radius " + String(config.flight_radius_nm) + "nm) -> " + url);
 
-    const bool ok = AircraftResponse::read(http.getStream(), [&](JsonObject state) {
-        if (state["lat"].isNull() || state["lon"].isNull()) return;
+        WiFiClientSecure client;
+        HTTPClient http;
+        if (!beginFlightRequest(http, client, url, providerHttp10[p])) {
+            HttpFetch::setLastCode(-1);
+            continue;
+        }
+        http.setUserAgent(USER_AGENT);
+        int httpCode = http.GET();
+        HttpFetch::setLastCode(httpCode);
 
-        float altitude = parseAltitudeFt(state["alt_baro"]);
-        if (!isnan(altitude) && altitude <= 0) return;
-
-        String callsign = state["flight"].isNull() ? "" : state["flight"].as<String>();
-        callsign.trim();
-        if (callsign.length() == 0) return;
-
-        outTotalCount++;
-
-        float lat = state["lat"].as<float>();
-        float lon = state["lon"].as<float>();
-        float distance = haversineKm(config.latitude, config.longitude, lat, lon);
-
-        if (radarViewOnly) {
-            float northKm = 0.0f;
-            float eastKm = 0.0f;
-            RadarGeometry::computeRadarOffsetKm(
-                config.latitude, config.longitude, lat, lon, cosLat, KM_PER_DEGREE, northKm, eastKm);
-            if (!RadarGeometry::isInsideRadarView(northKm, eastKm, radarHalfHeightKm, radarHalfWidthKm)) return;
+        if (httpCode != HTTP_CODE_OK) {
+            Serial.printf("FlightService: %s request failed, code: %d\n", providerNames[p], httpCode);
+            http.end();
+            continue;
         }
 
-        int insertAt = outCount;
-        while (insertAt > 0 && out[insertAt - 1].distance_km > distance) insertAt--;
-        if (insertAt >= maxOut) return;
+        const bool ok = AircraftResponse::read(http.getStream(), [&](JsonObject state) {
+            if (state["lat"].isNull() || state["lon"].isNull()) return;
 
-        int last = (outCount < maxOut) ? outCount : maxOut - 1;
-        for (int i = last; i > insertAt; i--) out[i] = out[i - 1];
+            float altitude = parseAltitudeFt(state["alt_baro"]);
+            if (!isnan(altitude) && altitude <= 0) return;
 
-        FlightAircraft& slot = out[insertAt];
-        slot.callsign = callsign;
-        slot.icao24 = state["hex"].isNull() ? "" : state["hex"].as<String>();
-        slot.lat = lat;
-        slot.lon = lon;
-        slot.altitude_ft = altitude;
-        slot.velocity_kt = state["gs"].isNull() ? NAN : state["gs"].as<float>();
-        slot.track_deg = state["track"].isNull() ? NAN : state["track"].as<float>();
-        slot.distance_km = distance;
-        slot.registration = state["r"].isNull() ? "" : state["r"].as<String>();
-        slot.type_designator = state["t"].isNull() ? "" : state["t"].as<String>();
-        slot.squawk = state["squawk"].isNull() ? "" : state["squawk"].as<String>();
-        slot.origin_code = "";
-        slot.destination_code = "";
-        slot.origin_country = "";
-        slot.destination_country = "";
-        slot.has_route = false;
+            String callsign = state["flight"].isNull() ? "" : state["flight"].as<String>();
+            callsign.trim();
+            if (callsign.length() == 0) return;
 
-        if (outCount < maxOut) outCount++;
-    });
-    http.end();
-    if (!ok) {
-        Serial.println("FlightService: Incomplete or invalid aircraft response.");
+            outTotalCount++;
+
+            float lat = state["lat"].as<float>();
+            float lon = state["lon"].as<float>();
+            float distance = haversineKm(config.latitude, config.longitude, lat, lon);
+
+            if (radarViewOnly) {
+                float northKm = 0.0f;
+                float eastKm = 0.0f;
+                RadarGeometry::computeRadarOffsetKm(
+                    config.latitude, config.longitude, lat, lon, cosLat, KM_PER_DEGREE, northKm, eastKm);
+                if (!RadarGeometry::isInsideRadarView(northKm, eastKm, radarHalfHeightKm, radarHalfWidthKm)) return;
+            }
+
+            int insertAt = outCount;
+            while (insertAt > 0 && out[insertAt - 1].distance_km > distance) insertAt--;
+            if (insertAt >= maxOut) return;
+
+            int last = (outCount < maxOut) ? outCount : maxOut - 1;
+            for (int i = last; i > insertAt; i--) out[i] = out[i - 1];
+
+            FlightAircraft& slot = out[insertAt];
+            slot.callsign = callsign;
+            slot.icao24 = state["hex"].isNull() ? "" : state["hex"].as<String>();
+            slot.lat = lat;
+            slot.lon = lon;
+            slot.altitude_ft = altitude;
+            slot.velocity_kt = state["gs"].isNull() ? NAN : state["gs"].as<float>();
+            slot.track_deg = state["track"].isNull() ? NAN : state["track"].as<float>();
+            slot.distance_km = distance;
+            slot.registration = state["r"].isNull() ? "" : state["r"].as<String>();
+            slot.type_designator = state["t"].isNull() ? "" : state["t"].as<String>();
+            slot.squawk = state["squawk"].isNull() ? "" : state["squawk"].as<String>();
+            slot.origin_code = "";
+            slot.destination_code = "";
+            slot.origin_country = "";
+            slot.destination_country = "";
+            slot.has_route = false;
+
+            if (outCount < maxOut) outCount++;
+        });
+        http.end();
+        if (!ok) {
+            Serial.printf("FlightService: %s returned incomplete or invalid aircraft response.\n", providerNames[p]);
+            continue;
+        }
+        anyOk = true;
+        if (outCount > 0) break;
+        Serial.printf("FlightService: %s returned 0 airborne aircraft, checking fallback...\n", providerNames[p]);
+    }
+
+    if (!anyOk) {
         return false;
     }
 
@@ -201,7 +227,7 @@ void FlightService::fetchRoutes(FlightAircraft* aircraft, int count, String* out
 
     WiFiClientSecure client;
     HTTPClient http;
-    if (!beginFlightRequest(http, client, ADSBLOL_ROUTE_URL)) return;
+    if (!beginFlightRequest(http, client, ADSBLOL_ROUTE_URL, false)) return;
     http.setUserAgent(USER_AGENT);
     http.addHeader("Content-Type", HEADER_JSON);
     http.addHeader("Accept", HEADER_JSON);
